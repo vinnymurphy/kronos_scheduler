@@ -121,7 +121,9 @@ class PastHoursTests(TestCase):
         inferred_end = parse_past_hours(
             "11/7 10:00 pm - 2:00",
             default_year=2026,
-        )[0]["segments"][0]
+        )[0][
+            "segments"
+        ][0]
         self.assertEqual(inferred_end["end"], "2:00 AM")
         self.assertEqual(inferred_end["minutes"], 4 * 60)
 

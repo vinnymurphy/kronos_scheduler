@@ -266,10 +266,7 @@ def _parse_past_hours_range(time_range: str, line_number: int) -> dict:
     start_total = _minutes_since_midnight(start_hour, start_minute, start_period)
     if not end_period:
         end_period = start_period
-        if (
-            _minutes_since_midnight(end_hour, end_minute, end_period)
-            < start_total
-        ):
+        if _minutes_since_midnight(end_hour, end_minute, end_period) < start_total:
             end_period = "AM" if start_period == "PM" else "PM"
 
     end_total = _minutes_since_midnight(end_hour, end_minute, end_period)
