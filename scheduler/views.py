@@ -1,7 +1,6 @@
 import json
 from calendar import day_name
 from datetime import datetime, timedelta
-from itertools import pairwise
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -22,8 +21,8 @@ from weasyprint import HTML
 
 from .forms import ScheduleUploadForm
 from .models import ShiftEntry, WorkweekPreference
-from .parsers import minutes_as_hours, parse_kronos_schedule, parse_past_hours
-from .services import import_schedule_json
+from .parsers import parse_kronos_schedule, parse_past_hours
+from .services import import_schedule_json, save_api_shift, save_pasted_shift
 
 WEEK_START_WEEKDAY = {
     WorkweekPreference.SUNDAY: 6,
@@ -117,21 +116,7 @@ def save_shifts_api(request):
             for s in shifts_data:
                 shift_date = parse_shift_date(s)
 
-                ShiftEntry.objects.update_or_create(
-                    user=request.user,
-                    date=shift_date,
-                    defaults={
-                        "is_off": s.get("isOff", False),
-                        "overall_time": s.get("overallTime", ""),
-                        "gross_hours": s.get("grossHours", 0),
-                        "break_time": s.get("breakTime", ""),
-                        "break_hours": s.get("breakHours", 0),
-                        "worked_minutes": None,
-                        "segments": s.get("segments", []),
-                        "approved": s.get("approved"),
-                        "in_progress": s.get("inProgress"),
-                    },
-                )
+                save_api_shift(request.user, shift_date, s)
                 saved_dates.add(shift_date)
             saved_count = len(saved_dates)
 
@@ -182,55 +167,7 @@ def schedule_list_view(request):
                 parsed_shifts = parse_past_hours(raw_hours, default_year=year)
                 with transaction.atomic():
                     for shift in parsed_shifts:
-                        segments = shift["segments"]
-                        if not segments:
-                            raise ValueError(
-                                "Each workday must include at least one work interval."
-                            )
-                        first_segment = segments[0]
-                        last_segment = segments[-1]
-                        gross_minutes = (
-                            last_segment["end_minute"] - first_segment["start_minute"]
-                        )
-                        break_minutes = shift["break_minutes"]
-                        break_ranges = [
-                            (
-                                previous["end"],
-                                current["start"],
-                                current["start_minute"] - previous["end_minute"],
-                            )
-                            for previous, current in pairwise(segments)
-                        ]
-                        segment_summaries = []
-                        for index, segment in enumerate(segments):
-                            segment_summaries.append(
-                                f"{segment['start']} - {segment['end']} "
-                                f"[{minutes_as_hours(segment['minutes']):.2f}]"
-                            )
-                            if index < len(break_ranges):
-                                break_start, break_end, duration = break_ranges[index]
-                                segment_summaries.append(
-                                    f"{break_start} - {break_end} "
-                                    f"[{minutes_as_hours(duration):.2f}] Break"
-                                )
-                        ShiftEntry.objects.update_or_create(
-                            user=request.user,
-                            date=shift["date"],
-                            defaults={
-                                "is_off": False,
-                                "gross_hours": minutes_as_hours(gross_minutes),
-                                "break_hours": minutes_as_hours(break_minutes),
-                                "worked_minutes": shift["total_minutes"],
-                                "overall_time": "; ".join(
-                                    f"{segment['start']} - {segment['end']}"
-                                    for segment in segments
-                                ),
-                                "break_time": "; ".join(
-                                    f"{start} - {end}" for start, end, _ in break_ranges
-                                ),
-                                "segments": segment_summaries,
-                            },
-                        )
+                        save_pasted_shift(request.user, shift)
                 messages.success(
                     request,
                     f"Saved {len(parsed_shifts)} workday"
