@@ -420,6 +420,21 @@ class SaveShiftsApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_views_reject_unsupported_methods(self):
+        cases = [
+            ("schedule_upload", "PUT", {"GET", "POST"}),
+            ("kronos_parser", "POST", {"GET", "HEAD"}),
+            ("save_shifts_api", "GET", {"POST"}),
+            ("schedule_list", "PUT", {"GET", "POST"}),
+            ("schedule_export_pdf", "POST", {"GET", "HEAD"}),
+        ]
+
+        for view_name, method, allowed_methods in cases:
+            with self.subTest(view=view_name, method=method):
+                response = self.client.generic(method, reverse(view_name))
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(set(response["Allow"].split(", ")), allowed_methods)
+
 
 class ScheduleListOrderingTests(TestCase):
     def setUp(self):

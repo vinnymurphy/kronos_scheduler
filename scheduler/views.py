@@ -12,6 +12,11 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import (
+    require_http_methods,
+    require_POST,
+    require_safe,
+)
 from weasyprint import HTML
 
 from .forms import ScheduleUploadForm
@@ -21,6 +26,7 @@ from .services import import_schedule_json
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def schedule_upload_view(request):
     if request.method == "POST":
         form = ScheduleUploadForm(request.POST, request.FILES)
@@ -66,77 +72,75 @@ def schedule_upload_view(request):
 
 
 @ensure_csrf_cookie
+@require_safe
 def kronos_parser_view(request):
     return render(request, "scheduler/kronos_parser.html")
 
 
 @login_required
+@require_POST
 def save_shifts_api(request):
-    if request.method == "POST":
-        try:
-            data = json.loads(request.body)
-            shifts_data = data.get("shifts", [])
+    try:
+        data = json.loads(request.body)
+        shifts_data = data.get("shifts", [])
 
-            # Optional: Clear existing entries for a fresh sync or update iteratively
-            # ShiftEntry.objects.filter(user=request.user).delete()
+        # Optional: Clear existing entries for a fresh sync or update iteratively
+        # ShiftEntry.objects.filter(user=request.user).delete()
 
-            with transaction.atomic():
-                saved_dates = set()
-                for s in shifts_data:
-                    date_value = s.get("date")
-                    if date_value:
-                        shift_date = parse_date(date_value)
-                        if shift_date is None:
-                            raise ValueError("Shift date must use YYYY-MM-DD format.")
-                    else:
-                        try:
-                            shift_date = datetime.strptime(
-                                f"{s['dayNum']} {s['month']}", "%d %B, %Y"
-                            ).date()
-                        except KeyError as error:
-                            raise ValueError(
-                                "Each shift must include a date or month and dayNum."
-                            ) from error
+        with transaction.atomic():
+            saved_dates = set()
+            for s in shifts_data:
+                date_value = s.get("date")
+                if date_value:
+                    shift_date = parse_date(date_value)
+                    if shift_date is None:
+                        raise ValueError("Shift date must use YYYY-MM-DD format.")
+                else:
+                    try:
+                        shift_date = datetime.strptime(
+                            f"{s['dayNum']} {s['month']}", "%d %B, %Y"
+                        ).date()
+                    except KeyError as error:
+                        raise ValueError(
+                            "Each shift must include a date or month and dayNum."
+                        ) from error
 
-                    ShiftEntry.objects.update_or_create(
-                        user=request.user,
-                        date=shift_date,
-                        defaults={
-                            "is_off": s.get("isOff", False),
-                            "overall_time": s.get("overallTime", ""),
-                            "gross_hours": s.get("grossHours", 0),
-                            "break_time": s.get("breakTime", ""),
-                            "break_hours": s.get("breakHours", 0),
-                            "worked_minutes": None,
-                            "segments": s.get("segments", []),
-                            "approved": s.get("approved"),
-                            "in_progress": s.get("inProgress"),
-                        },
-                    )
-                    saved_dates.add(shift_date)
-                saved_count = len(saved_dates)
+                ShiftEntry.objects.update_or_create(
+                    user=request.user,
+                    date=shift_date,
+                    defaults={
+                        "is_off": s.get("isOff", False),
+                        "overall_time": s.get("overallTime", ""),
+                        "gross_hours": s.get("grossHours", 0),
+                        "break_time": s.get("breakTime", ""),
+                        "break_hours": s.get("breakHours", 0),
+                        "worked_minutes": None,
+                        "segments": s.get("segments", []),
+                        "approved": s.get("approved"),
+                        "in_progress": s.get("inProgress"),
+                    },
+                )
+                saved_dates.add(shift_date)
+            saved_count = len(saved_dates)
 
-            return JsonResponse(
-                {
-                    "status": "success",
-                    "message": f"Successfully saved {saved_count} shift records!",
-                }
-            )
-        except (
-            json.JSONDecodeError,
-            TypeError,
-            ValueError,
-            ValidationError,
-            DatabaseError,
-        ) as e:
-            return JsonResponse({"status": "error", "message": str(e)}, status=400)
-
-    return JsonResponse(
-        {"status": "error", "message": "Invalid request method."}, status=405
-    )
+        return JsonResponse(
+            {
+                "status": "success",
+                "message": f"Successfully saved {saved_count} shift records!",
+            }
+        )
+    except (
+        json.JSONDecodeError,
+        TypeError,
+        ValueError,
+        ValidationError,
+        DatabaseError,
+    ) as e:
+        return JsonResponse({"status": "error", "message": str(e)}, status=400)
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def schedule_list_view(request):
     if request.method == "POST":
         if request.POST.get("action") == "save_workweek_start":
@@ -253,6 +257,7 @@ def schedule_list_view(request):
 
 
 @login_required
+@require_safe
 def schedule_export_pdf_view(request):
     start_date_value = request.GET.get("start_date", "")
     start_date = parse_date(start_date_value) if start_date_value else None
