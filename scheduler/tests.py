@@ -1,14 +1,15 @@
 import json
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
 from .parsers import parse_past_hours
+from .views import parse_shift_date
 
 PAST_HOURS_SAMPLE = (
     "11/1 7:55 am - 12:15 pm\n"
@@ -17,6 +18,26 @@ PAST_HOURS_SAMPLE = (
     "11/4 9:53 - 3:02 pm and 3:29-4:59 pm\n"
     "11/5 5:54-9:43pm"
 )
+
+
+class ShiftDateParsingTests(SimpleTestCase):
+    def test_parses_iso_date(self):
+        self.assertEqual(
+            parse_shift_date({"date": "2026-10-26"}),
+            date(2026, 10, 26),
+        )
+
+    def test_parses_month_and_day_fallback(self):
+        self.assertEqual(
+            parse_shift_date({"dayNum": "26", "month": "October, 2026"}),
+            date(2026, 10, 26),
+        )
+
+    def test_fallback_requires_month_and_day(self):
+        with self.assertRaisesMessage(
+            ValueError, "Each shift must include a date or month and dayNum."
+        ):
+            parse_shift_date({"month": "October, 2026"})
 
 
 class PastHoursTests(TestCase):

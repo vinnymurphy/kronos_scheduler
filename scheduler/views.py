@@ -77,6 +77,24 @@ def kronos_parser_view(request):
     return render(request, "scheduler/kronos_parser.html")
 
 
+def parse_shift_date(shift):
+    date_value = shift.get("date")
+    if date_value:
+        shift_date = parse_date(date_value)
+        if shift_date is None:
+            raise ValueError("Shift date must use YYYY-MM-DD format.")
+        return shift_date
+
+    try:
+        return datetime.strptime(
+            f"{shift['dayNum']} {shift['month']}", "%d %B, %Y"
+        ).date()
+    except KeyError as error:
+        raise ValueError(
+            "Each shift must include a date or month and dayNum."
+        ) from error
+
+
 @login_required
 @require_POST
 def save_shifts_api(request):
@@ -90,20 +108,7 @@ def save_shifts_api(request):
         with transaction.atomic():
             saved_dates = set()
             for s in shifts_data:
-                date_value = s.get("date")
-                if date_value:
-                    shift_date = parse_date(date_value)
-                    if shift_date is None:
-                        raise ValueError("Shift date must use YYYY-MM-DD format.")
-                else:
-                    try:
-                        shift_date = datetime.strptime(
-                            f"{s['dayNum']} {s['month']}", "%d %B, %Y"
-                        ).date()
-                    except KeyError as error:
-                        raise ValueError(
-                            "Each shift must include a date or month and dayNum."
-                        ) from error
+                shift_date = parse_shift_date(s)
 
                 ShiftEntry.objects.update_or_create(
                     user=request.user,
