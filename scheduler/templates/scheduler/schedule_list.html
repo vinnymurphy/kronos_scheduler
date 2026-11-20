@@ -137,6 +137,7 @@
                         class="form-select form-select-sm">
                     <option value="sunday" {% if week_start == "sunday" %}selected{% endif %}>Sunday</option>
                     <option value="monday" {% if week_start == "monday" %}selected{% endif %}>Monday</option>
+                    <option value="saturday" {% if week_start == "saturday" %}selected{% endif %}>Saturday</option>
                 </select>
                 <button class="btn btn-outline-primary btn-sm" type="submit">Save</button>
             </form>
@@ -189,6 +190,18 @@
             <div class="row g-3 align-items-center justify-content-between">
                 <div class="col-12 col-md-8">
                     <div class="row g-2">
+                        <form method="get" class="col-12 col-sm-6 col-md-3">
+                            <label for="filter-year" class="form-label small mb-1">Year</label>
+                            <select id="filter-year"
+                                    name="year"
+                                    onchange="this.form.submit()"
+                                    class="form-select form-select-sm bg-light">
+                                {% for year in available_years %}
+                                    <option value="{{ year }}"
+                                            {% if year == selected_year %}selected{% endif %}>{{ year }}</option>
+                                {% endfor %}
+                            </select>
+                        </form>
                         <!-- Start Date Filter -->
                         <div class="col-12 col-sm-6 col-md-3">
                             <label for="filter-start-date" class="form-label small mb-1">Start date</label>
@@ -365,12 +378,14 @@
     function updateExportLink() {
         const exportLink = document.getElementById('export-schedule-pdf');
         const exportUrl = new URL(exportLink.href);
+        const year = document.getElementById('filter-year').value;
         const startDate = document.getElementById('filter-start-date').value;
         const endDate = document.getElementById('filter-end-date').value;
         const month = document.getElementById('filter-month').value;
         const status = document.getElementById('filter-status').value;
 
         exportUrl.search = '';
+        exportUrl.searchParams.set('year', year);
         if (startDate) exportUrl.searchParams.set('start_date', startDate);
         if (endDate) exportUrl.searchParams.set('end_date', endDate);
         if (month !== 'ALL') exportUrl.searchParams.set('month', month);
@@ -417,8 +432,7 @@
         const rows = Array.from(document.querySelectorAll('.shift-row'))
             .filter(row => row.style.display !== 'none');
         const summaryBody = document.getElementById('biweekly-summary-body');
-        const weekStart = document.getElementById('biweekly-summary').dataset.weekStart;
-        const weekStartsOn = weekStart === 'monday' ? 1 : 0;
+        const weekStartsOn = getWeekStartDay();
         const weeklyMinutes = new Map();
         const visibleDates = [];
         let totalMinutes = 0;
@@ -527,6 +541,11 @@
         return `${Math.floor(wholeMinutes / 60)}h ${String(wholeMinutes % 60).padStart(2, '0')}m`;
     }
 
+    function getWeekStartDay() {
+        const weekStart = document.getElementById('biweekly-summary').dataset.weekStart;
+        return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
+    }
+
     function renderCalendar() {
         const container = document.getElementById('calendar-months');
         const allRows = Array.from(document.querySelectorAll('.shift-row'));
@@ -559,16 +578,18 @@
 
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
-        ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].forEach(day => {
+        const weekStartsOn = getWeekStartDay();
+        const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        for (let offset = 0; offset < 7; offset++) {
             const weekday = document.createElement('div');
             weekday.className = 'calendar-weekday';
-            weekday.textContent = day;
+            weekday.textContent = weekdays[(weekStartsOn + offset) % 7];
             grid.appendChild(weekday);
-        });
+        }
 
         const start = parseIsoDate(startDate);
         const end = parseIsoDate(endDate);
-        const firstWeekday = (start.getUTCDay() + 1) % 7;
+        const firstWeekday = (start.getUTCDay() - weekStartsOn + 7) % 7;
         for (let index = 0; index < firstWeekday; index++) {
             const blank = document.createElement('div');
             blank.className = 'calendar-day calendar-day-outside-range';

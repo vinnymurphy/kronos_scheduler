@@ -26,6 +26,7 @@ PAST_HOURS_RANGE = re.compile(
     r"(?P<end_period>am|pm)?$",
     re.IGNORECASE,
 )
+MINUTES_PER_DAY = 24 * 60
 
 
 def parse_kronos_schedule(raw_text: str) -> dict:
@@ -155,7 +156,7 @@ def parse_kronos_schedule(raw_text: str) -> dict:
 
 
 def parse_past_hours(raw_text: str, *, default_year: int) -> list[dict]:
-    """Parse dated work intervals, including multiple intervals on one day."""
+    """Parse work intervals; gaps between ranges are treated as breaks."""
     shifts_by_date = {}
     for line_number, line in enumerate(raw_text.splitlines(), start=1):
         line = line.strip()
@@ -193,7 +194,29 @@ def parse_past_hours(raw_text: str, *, default_year: int) -> list[dict]:
 
     parsed_shifts = []
     for shift in sorted(shifts_by_date.values(), key=lambda item: item["date"]):
-        segments = sorted(shift["segments"], key=lambda item: item["start_minute"])
+        segments = shift["segments"]
+        if any(segment["end_minute"] >= MINUTES_PER_DAY for segment in segments):
+            chronological_segments = []
+            day_offset = 0
+            previous_start = None
+            # Keep entered order so ranges after midnight follow overnight work.
+            for segment in segments:
+                if (
+                    previous_start is not None
+                    and segment["start_minute"] < previous_start
+                    and segment["end_minute"] < MINUTES_PER_DAY
+                ):
+                    day_offset += MINUTES_PER_DAY
+                chronological_segments.append(
+                    {
+                        **segment,
+                        "start_minute": segment["start_minute"] + day_offset,
+                        "end_minute": segment["end_minute"] + day_offset,
+                    }
+                )
+                previous_start = segment["start_minute"]
+            segments = chronological_segments
+        segments.sort(key=lambda item: item["start_minute"])
         for previous, current in pairwise(segments):
             if current["start_minute"] < previous["end_minute"]:
                 raise ValueError(
@@ -201,6 +224,10 @@ def parse_past_hours(raw_text: str, *, default_year: int) -> list[dict]:
                     f"{shift['date'].month}/{shift['date'].day}."
                 )
         shift["segments"] = segments
+        shift["break_minutes"] = sum(
+            current["start_minute"] - previous["end_minute"]
+            for previous, current in pairwise(segments)
+        )
         parsed_shifts.append(shift)
     return parsed_shifts
 
@@ -236,12 +263,16 @@ def _parse_past_hours_range(time_range: str, line_number: int) -> dict:
             _minutes_since_midnight(end_hour, end_minute, end_period)
         ):
             start_period = "AM" if end_period == "PM" else "PM"
+    start_total = _minutes_since_midnight(start_hour, start_minute, start_period)
     if not end_period:
         end_period = start_period
+        if _minutes_since_midnight(end_hour, end_minute, end_period) < start_total:
+            end_period = "AM" if start_period == "PM" else "PM"
 
-    start_total = _minutes_since_midnight(start_hour, start_minute, start_period)
     end_total = _minutes_since_midnight(end_hour, end_minute, end_period)
-    if end_total <= start_total:
+    if end_total < start_total:
+        end_total += MINUTES_PER_DAY
+    if end_total == start_total:
         raise ValueError(
             f"End time must be later than start time on line {line_number}: "
             f"{time_range}."

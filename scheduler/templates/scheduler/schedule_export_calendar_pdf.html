@@ -73,13 +73,9 @@
         <table>
             <thead>
                 <tr>
-                    <th>Saturday</th>
-                    <th>Sunday</th>
-                    <th>Monday</th>
-                    <th>Tuesday</th>
-                    <th>Wednesday</th>
-                    <th>Thursday</th>
-                    <th>Friday</th>
+                    {% for weekday in calendar_weekdays %}
+                        <th>{{ weekday }}</th>
+                    {% endfor %}
                 </tr>
             </thead>
             <tbody>

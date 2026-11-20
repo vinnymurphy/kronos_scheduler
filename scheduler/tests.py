@@ -1,14 +1,25 @@
 import json
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
+from .forms import MAX_JSON_UPLOAD_SIZE
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
 from .parsers import parse_past_hours
+from .views import (
+    build_calendar_weeks,
+    filter_schedule_shifts,
+    get_schedule_export_filters,
+    parse_shift_date,
+)
 
 PAST_HOURS_SAMPLE = (
     "11/1 7:55 am - 12:15 pm\n"
@@ -17,6 +28,130 @@ PAST_HOURS_SAMPLE = (
     "11/4 9:53 - 3:02 pm and 3:29-4:59 pm\n"
     "11/5 5:54-9:43pm"
 )
+
+
+class ShiftDateParsingTests(SimpleTestCase):
+    def test_parses_iso_date(self):
+        self.assertEqual(
+            parse_shift_date({"date": "2026-10-26"}),
+            date(2026, 10, 26),
+        )
+
+    def test_parses_month_and_day_fallback(self):
+        self.assertEqual(
+            parse_shift_date({"dayNum": "26", "month": "October, 2026"}),
+            date(2026, 10, 26),
+        )
+
+    def test_fallback_requires_month_and_day(self):
+        with self.assertRaisesMessage(
+            ValueError, "Each shift must include a date or month and dayNum."
+        ):
+            parse_shift_date({"month": "October, 2026"})
+
+
+class CalendarWeeksTests(SimpleTestCase):
+    def test_calendar_boundaries_follow_week_start_preference(self):
+        test_cases = (
+            (
+                WorkweekPreference.SUNDAY,
+                date(2026, 11, 1),
+                date(2026, 11, 7),
+            ),
+            (
+                WorkweekPreference.MONDAY,
+                date(2026, 11, 2),
+                date(2026, 11, 8),
+            ),
+            (
+                WorkweekPreference.SATURDAY,
+                date(2026, 10, 31),
+                date(2026, 11, 6),
+            ),
+        )
+        for week_start, expected_start, expected_end in test_cases:
+            with self.subTest(week_start=week_start):
+                weeks = build_calendar_weeks(
+                    [],
+                    date(2026, 11, 2),
+                    date(2026, 11, 2),
+                    week_start,
+                )
+                self.assertEqual(weeks[0][0]["date"], expected_start)
+                self.assertEqual(weeks[-1][-1]["date"], expected_end)
+
+
+class ScheduleExportFilterTests(SimpleTestCase):
+    def setUp(self):
+        self.request_factory = RequestFactory()
+
+    def test_get_schedule_export_filters_parses_query_parameters(self):
+        request = self.request_factory.get(
+            "/export/",
+            {
+                "year": "2026",
+                "start_date": "2026-11-01",
+                "end_date": "2026-11-30",
+                "month": "November, 2026",
+                "status": "SCHEDULED",
+                "sort": "ascending",
+                "view": "calendar",
+            },
+        )
+
+        self.assertEqual(
+            get_schedule_export_filters(request),
+            {
+                "year": 2026,
+                "start_date": date(2026, 11, 1),
+                "end_date": date(2026, 11, 30),
+                "month": "November, 2026",
+                "status": "SCHEDULED",
+                "sort_direction": "ascending",
+                "view": "calendar",
+            },
+        )
+
+    def test_get_schedule_export_filters_rejects_invalid_values(self):
+        cases = (
+            ({"year": "not-a-year"}, "Invalid year."),
+            ({"start_date": "11/1/2026"}, "Invalid start date. Use YYYY-MM-DD."),
+            (
+                {"start_date": "2026-11-30", "end_date": "2026-11-01"},
+                "End date must be on or after start date.",
+            ),
+            ({"status": "INVALID"}, "Invalid schedule status."),
+            ({"sort": "random"}, "Invalid sort direction."),
+            ({"view": "calendar-grid"}, "Invalid schedule view."),
+        )
+        for query, error in cases:
+            with self.subTest(query=query):
+                request = self.request_factory.get("/export/", query)
+                with self.assertRaisesMessage(ValueError, error):
+                    get_schedule_export_filters(request)
+
+    def test_filter_schedule_shifts_filters_and_sorts(self):
+        shifts = [
+            SimpleNamespace(date=date(2026, 11, 3), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 2), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 4), is_off=True),
+            SimpleNamespace(date=date(2026, 10, 31), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 5), is_off=False),
+        ]
+
+        filtered = filter_schedule_shifts(
+            shifts,
+            month="November, 2026",
+            status="SCHEDULED",
+            start_date=date(2026, 11, 1),
+            end_date=date(2026, 11, 5),
+            sort_direction="ascending",
+        )
+
+        self.assertEqual(
+            [shift.date for shift in filtered],
+            [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 5)],
+        )
 
 
 class PastHoursTests(TestCase):
@@ -50,6 +185,103 @@ class PastHoursTests(TestCase):
                 "11/1 9:00 am - 12:00 pm and 11:30 am - 1:00 pm",
                 default_year=2026,
             )
+
+    def test_parser_handles_overnight_ranges_and_split_shifts(self):
+        shift = parse_past_hours(
+            "11/6 10:00 pm - 2:00 am and 3:00 am - 4:00 am",
+            default_year=2026,
+        )[0]
+
+        self.assertEqual(shift["total_minutes"], 5 * 60)
+        self.assertEqual(shift["break_minutes"], 60)
+        self.assertEqual(
+            [
+                (segment["start_minute"], segment["end_minute"])
+                for segment in shift["segments"]
+            ],
+            [(22 * 60, 26 * 60), (27 * 60, 28 * 60)],
+        )
+        inferred_end = parse_past_hours(
+            "11/7 10:00 pm - 2:00",
+            default_year=2026,
+        )[0][
+            "segments"
+        ][0]
+        self.assertEqual(inferred_end["end"], "2:00 AM")
+        self.assertEqual(inferred_end["minutes"], 4 * 60)
+
+    def test_parser_treats_gaps_between_ranges_as_breaks(self):
+        cases = (
+            ("11/1 9:00 am - 10:00 am", 60, 0),
+            (
+                (
+                    "11/1 9:00 am - 10:00 am and 11:00 am - 12:00 pm "
+                    "and 1:00 pm - 2:00 pm"
+                ),
+                180,
+                120,
+            ),
+            ("11/1 9:00 am - 10:00 am and 10:00 am - 11:00 am", 120, 0),
+            ("11/1 9:00 am - 10:00 am and 5:00 pm - 6:00 pm", 120, 420),
+        )
+        for raw_text, worked_minutes, break_minutes in cases:
+            with self.subTest(raw_text=raw_text):
+                shift = parse_past_hours(raw_text, default_year=2026)[0]
+                self.assertEqual(shift["total_minutes"], worked_minutes)
+                self.assertEqual(shift["break_minutes"], break_minutes)
+
+    def test_parser_rejects_zero_duration_and_overnight_overlaps(self):
+        with self.assertRaisesMessage(ValueError, "End time must be later"):
+            parse_past_hours("11/1 9:00 am - 9:00 am", default_year=2026)
+        with self.assertRaisesMessage(ValueError, "Overlapping work intervals"):
+            parse_past_hours(
+                "11/6 10:00 pm - 2:00 am and 1:00 am - 3:00 am",
+                default_year=2026,
+            )
+
+    def test_pasting_overnight_hours_saves_positive_gross_and_break_time(self):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "parse_past_hours",
+                "year": "2026",
+                "past_hours": "11/6 10:00 pm - 2:00 am and 3:00 am - 4:00 am",
+            },
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        entry = ShiftEntry.objects.get(user=self.user, date=date(2026, 11, 6))
+        self.assertEqual(entry.gross_hours, Decimal("6.00"))
+        self.assertEqual(entry.break_hours, Decimal("1.00"))
+        self.assertEqual(entry.worked_minutes, 5 * 60)
+        self.assertEqual(entry.break_time, "2:00 AM - 3:00 AM")
+
+    @patch(
+        "scheduler.views.parse_past_hours",
+        return_value=[
+            {
+                "date": date(2026, 11, 6),
+                "segments": [],
+                "total_minutes": 0,
+            }
+        ],
+    )
+    def test_empty_parsed_segments_show_validation_error(self, parse_hours):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "parse_past_hours",
+                "year": "2026",
+                "past_hours": "11/6",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, "Each workday must include at least one work interval."
+        )
+        self.assertFalse(ShiftEntry.objects.filter(user=self.user).exists())
+        parse_hours.assert_called_once()
 
     def test_pasting_past_hours_saves_calculated_work_and_break_time(self):
         response = self.client.post(
@@ -119,11 +351,130 @@ class PastHoursTests(TestCase):
             'data-week-start="monday"',
         )
 
+    def test_saturday_workweek_start_preference_is_supported(self):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {"action": "save_workweek_start", "week_start": "saturday"},
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        self.assertEqual(
+            WorkweekPreference.objects.get(user=self.user).week_start,
+            WorkweekPreference.SATURDAY,
+        )
+        self.assertContains(
+            self.client.get(reverse("schedule_list")),
+            'data-week-start="saturday"',
+        )
+
 
 class KronosTextUploadTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="scheduler")
         self.client.force_login(self.user)
+
+    def test_importing_uploaded_json_file(self):
+        uploaded_file = SimpleUploadedFile(
+            "schedule.json",
+            json.dumps({"schedule_period": "October, 2026", "shifts": []}).encode(),
+            content_type="application/json",
+        )
+
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": uploaded_file},
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        import_record = ScheduleImport.objects.get(uploaded_by=self.user)
+        self.assertEqual(import_record.schedule_period, "October, 2026")
+
+    def test_upload_and_pasted_text_cannot_be_submitted_together(self):
+        uploaded_file = SimpleUploadedFile(
+            "schedule.json",
+            b'{"schedule_period": "October, 2026", "shifts": []}',
+            content_type="application/json",
+        )
+
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": uploaded_file, "raw_text": "November, 2026"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, "Submit a JSON file or pasted schedule, not both."
+        )
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    def test_uploaded_json_file_must_be_small_enough_and_have_json_extension(self):
+        oversized_file = SimpleUploadedFile(
+            "schedule.json",
+            b" " * (MAX_JSON_UPLOAD_SIZE + 1),
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": oversized_file},
+        )
+        self.assertContains(response, "JSON files must be no larger than 5 MiB.")
+
+        unsupported_file = SimpleUploadedFile(
+            "schedule.txt",
+            b"{}",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": unsupported_file},
+        )
+        self.assertContains(response, "Upload a file with the .json extension.")
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    def test_uploaded_json_reports_invalid_encoding_and_syntax(self):
+        invalid_encoding = SimpleUploadedFile(
+            "schedule.json",
+            b"\xff",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": invalid_encoding},
+        )
+        self.assertContains(response, "Uploaded JSON file must use UTF-8 encoding.")
+
+        invalid_json = SimpleUploadedFile(
+            "schedule.json",
+            b"{",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": invalid_json},
+        )
+        self.assertContains(response, "Invalid JSON file")
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    @patch(
+        "scheduler.views.import_schedule_json",
+        side_effect=[
+            DatabaseError("database unavailable"),
+            ValueError("invalid shift date"),
+        ],
+    )
+    def test_import_failures_are_reported_as_form_errors(self, import_schedule):
+        raw_text = json.dumps({"schedule_period": "October, 2026", "shifts": []})
+        for error_message in ("database unavailable", "invalid shift date"):
+            with self.subTest(error=error_message):
+                response = self.client.post(
+                    reverse("schedule_upload"),
+                    {"raw_text": raw_text},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(
+                    response, f"Unable to import schedule: {error_message}"
+                )
+        self.assertEqual(import_schedule.call_count, 2)
 
     def test_importing_raw_kronos_text_creates_shifts_and_segments(self):
         raw_text = (
@@ -306,9 +657,7 @@ class KronosTextUploadTests(TestCase):
         )
 
         self.assertRedirects(response, reverse("schedule_list"))
-        shifts = list(
-            Shift.objects.order_by("date").values_list("date", "total_hours")
-        )
+        shifts = list(Shift.objects.order_by("date").values_list("date", "total_hours"))
         self.assertEqual(
             [(shift_date.isoformat(), float(hours)) for shift_date, hours in shifts],
             [
@@ -403,11 +752,86 @@ class SaveShiftsApiTests(TestCase):
         entry = ShiftEntry.objects.get(user=self.user, date="2026-11-02")
         self.assertIsNone(entry.worked_minutes)
 
+    def test_post_requires_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        url = reverse("save_shifts_api")
+        payload = json.dumps({"shifts": []})
+
+        response = client.post(url, data=payload, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+
+        client.get(reverse("kronos_parser"))
+        csrf_token = client.cookies["csrftoken"].value
+        response = client.post(
+            url,
+            data=payload,
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_views_reject_unsupported_methods(self):
+        cases = [
+            ("schedule_upload", "PUT", {"GET", "POST"}),
+            ("kronos_parser", "POST", {"GET", "HEAD"}),
+            ("save_shifts_api", "GET", {"POST"}),
+            ("schedule_list", "PUT", {"GET", "POST"}),
+            ("schedule_export_pdf", "POST", {"GET", "HEAD"}),
+        ]
+
+        for view_name, method, allowed_methods in cases:
+            with self.subTest(view=view_name, method=method):
+                response = self.client.generic(method, reverse(view_name))
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(set(response["Allow"].split(", ")), allowed_methods)
+
 
 class ScheduleListOrderingTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="scheduler", password="test-pass")
         self.client.force_login(self.user)
+
+    def test_schedule_list_is_bounded_to_selected_year(self):
+        current_year = timezone.localdate().year
+        current_date = date(current_year, 2, 1)
+        previous_date = date(current_year - 1, 12, 1)
+        ShiftEntry.objects.create(user=self.user, date=current_date)
+        ShiftEntry.objects.create(user=self.user, date=previous_date)
+
+        response = self.client.get(reverse("schedule_list"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["selected_year"], current_year)
+        self.assertEqual(
+            list(response.context["shifts"].values_list("date", flat=True)),
+            [current_date],
+        )
+        self.assertEqual(
+            response.context["unique_months"],
+            [current_date.strftime("%B, %Y")],
+        )
+        self.assertEqual(
+            response.context["available_years"],
+            [current_year, current_year - 1],
+        )
+        self.assertContains(response, 'id="filter-year"')
+        self.assertContains(response, "exportUrl.searchParams.set('year', year)")
+
+        response = self.client.get(
+            reverse("schedule_list"),
+            {"year": current_year - 1},
+        )
+        self.assertEqual(response.context["selected_year"], current_year - 1)
+        self.assertEqual(
+            list(response.context["shifts"].values_list("date", flat=True)),
+            [previous_date],
+        )
+
+    def test_schedule_list_rejects_invalid_year_filter(self):
+        response = self.client.get(reverse("schedule_list"), {"year": "not-a-year"})
+
+        self.assertEqual(response.status_code, 400)
 
     def test_schedule_list_orders_latest_date_first_across_months(self):
         entries = [
@@ -460,9 +884,8 @@ class ScheduleListOrderingTests(TestCase):
         self.assertContains(
             response, "No scheduled dates from the selected start date."
         )
-        self.assertContains(
-            response, "['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']"
-        )
+        self.assertContains(response, "function getWeekStartDay()")
+        self.assertContains(response, "weekdays[(weekStartsOn + offset) % 7]")
         self.assertContains(response, "Monday, November 2, 2026")
         self.assertContains(
             response, 'id="date-column" class="py-3 ps-3" aria-sort="descending"'
@@ -579,6 +1002,10 @@ class ScheduleListOrderingTests(TestCase):
     def test_calendar_pdf_uses_continuous_saturday_first_calendar(
         self, render_template, pdf_renderer
     ):
+        WorkweekPreference.objects.create(
+            user=self.user,
+            week_start=WorkweekPreference.SATURDAY,
+        )
         for month, date_str in (
             ("November, 2026", "01 Sunday"),
             ("November, 2026", "02 Monday"),
@@ -605,7 +1032,20 @@ class ScheduleListOrderingTests(TestCase):
             render_template.call_args.args[0],
             "scheduler/schedule_export_calendar_pdf.html",
         )
-        weeks = render_template.call_args.args[1]["calendar_weeks"]
+        context = render_template.call_args.args[1]
+        weeks = context["calendar_weeks"]
+        self.assertEqual(
+            context["calendar_weekdays"],
+            [
+                "Saturday",
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+            ],
+        )
         self.assertEqual(len(weeks), 2)
         self.assertEqual(
             [day["date"].isoformat() for day in weeks[0]],
