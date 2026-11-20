@@ -156,7 +156,7 @@ def parse_kronos_schedule(raw_text: str) -> dict:
 
 
 def parse_past_hours(raw_text: str, *, default_year: int) -> list[dict]:
-    """Parse dated work intervals, including multiple intervals on one day."""
+    """Parse work intervals; gaps between ranges are treated as breaks."""
     shifts_by_date = {}
     for line_number, line in enumerate(raw_text.splitlines(), start=1):
         line = line.strip()
@@ -224,6 +224,10 @@ def parse_past_hours(raw_text: str, *, default_year: int) -> list[dict]:
                     f"{shift['date'].month}/{shift['date'].day}."
                 )
         shift["segments"] = segments
+        shift["break_minutes"] = sum(
+            current["start_minute"] - previous["end_minute"]
+            for previous, current in pairwise(segments)
+        )
         parsed_shifts.append(shift)
     return parsed_shifts
 

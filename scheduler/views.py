@@ -192,7 +192,7 @@ def schedule_list_view(request):
                         gross_minutes = (
                             last_segment["end_minute"] - first_segment["start_minute"]
                         )
-                        break_minutes = gross_minutes - shift["total_minutes"]
+                        break_minutes = shift["break_minutes"]
                         break_ranges = [
                             (
                                 previous["end"],

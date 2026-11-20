@@ -110,6 +110,7 @@ class PastHoursTests(TestCase):
         )[0]
 
         self.assertEqual(shift["total_minutes"], 5 * 60)
+        self.assertEqual(shift["break_minutes"], 60)
         self.assertEqual(
             [
                 (segment["start_minute"], segment["end_minute"])
@@ -123,6 +124,35 @@ class PastHoursTests(TestCase):
         )[0]["segments"][0]
         self.assertEqual(inferred_end["end"], "2:00 AM")
         self.assertEqual(inferred_end["minutes"], 4 * 60)
+
+    def test_parser_treats_gaps_between_ranges_as_breaks(self):
+        cases = (
+            ("11/1 9:00 am - 10:00 am", 60, 0),
+            (
+                (
+                    "11/1 9:00 am - 10:00 am and 11:00 am - 12:00 pm "
+                    "and 1:00 pm - 2:00 pm"
+                ),
+                180,
+                120,
+            ),
+            ("11/1 9:00 am - 10:00 am and 10:00 am - 11:00 am", 120, 0),
+            ("11/1 9:00 am - 10:00 am and 5:00 pm - 6:00 pm", 120, 420),
+        )
+        for raw_text, worked_minutes, break_minutes in cases:
+            with self.subTest(raw_text=raw_text):
+                shift = parse_past_hours(raw_text, default_year=2026)[0]
+                self.assertEqual(shift["total_minutes"], worked_minutes)
+                self.assertEqual(shift["break_minutes"], break_minutes)
+
+    def test_parser_rejects_zero_duration_and_overnight_overlaps(self):
+        with self.assertRaisesMessage(ValueError, "End time must be later"):
+            parse_past_hours("11/1 9:00 am - 9:00 am", default_year=2026)
+        with self.assertRaisesMessage(ValueError, "Overlapping work intervals"):
+            parse_past_hours(
+                "11/6 10:00 pm - 2:00 am and 1:00 am - 3:00 am",
+                default_year=2026,
+            )
 
     def test_pasting_overnight_hours_saves_positive_gross_and_break_time(self):
         response = self.client.post(
