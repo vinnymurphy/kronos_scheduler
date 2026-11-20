@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
@@ -306,9 +306,7 @@ class KronosTextUploadTests(TestCase):
         )
 
         self.assertRedirects(response, reverse("schedule_list"))
-        shifts = list(
-            Shift.objects.order_by("date").values_list("date", "total_hours")
-        )
+        shifts = list(Shift.objects.order_by("date").values_list("date", "total_hours"))
         self.assertEqual(
             [(shift_date.isoformat(), float(hours)) for shift_date, hours in shifts],
             [
@@ -402,6 +400,25 @@ class SaveShiftsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         entry = ShiftEntry.objects.get(user=self.user, date="2026-11-02")
         self.assertIsNone(entry.worked_minutes)
+
+    def test_post_requires_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.user)
+        url = reverse("save_shifts_api")
+        payload = json.dumps({"shifts": []})
+
+        response = client.post(url, data=payload, content_type="application/json")
+        self.assertEqual(response.status_code, 403)
+
+        client.get(reverse("kronos_parser"))
+        csrf_token = client.cookies["csrftoken"].value
+        response = client.post(
+            url,
+            data=payload,
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.assertEqual(response.status_code, 200)
 
 
 class ScheduleListOrderingTests(TestCase):

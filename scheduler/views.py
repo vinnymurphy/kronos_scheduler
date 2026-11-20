@@ -11,7 +11,7 @@ from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import ensure_csrf_cookie
 from weasyprint import HTML
 
 from .forms import ScheduleUploadForm
@@ -65,12 +65,12 @@ def schedule_upload_view(request):
     return render(request, "scheduler/upload.html", {"form": form})
 
 
+@ensure_csrf_cookie
 def kronos_parser_view(request):
     return render(request, "scheduler/kronos_parser.html")
 
 
 @login_required
-@csrf_exempt  # (Optional: remove if passing Django's CSRF token from JS header)
 def save_shifts_api(request):
     if request.method == "POST":
         try:

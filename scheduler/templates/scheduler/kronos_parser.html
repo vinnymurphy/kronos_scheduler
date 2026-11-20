@@ -830,6 +830,14 @@ Approved [48]`;
         parseRawInput();
     }
 
+    function getCookie(name) {
+        const cookie = document.cookie
+            .split(';')
+            .map(value => value.trim())
+            .find(value => value.startsWith(`${name}=`));
+        return cookie ? decodeURIComponent(cookie.slice(name.length + 1)) : null;
+    }
+
     function saveShiftsToDatabase() {
         if (parsedShifts.length === 0) {
             showToast('No shifts to save. Parse text first.', 'error');
@@ -838,7 +846,10 @@ Approved [48]`;
 
         fetch("{% url 'save_shifts_api' %}", {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCookie('csrftoken')
+            },
             body: JSON.stringify({ shifts: parsedShifts })
         })
         .then(response => response.json())
