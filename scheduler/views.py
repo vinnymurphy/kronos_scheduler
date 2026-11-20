@@ -11,6 +11,7 @@ from django.db import DatabaseError, transaction
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -73,7 +74,7 @@ def schedule_upload_view(request):
                     form.add_error(field, "Schedule data must be a JSON object.")
                 elif json_data:
                     try:
-                        import_schedule_json(
+                        import_record = import_schedule_json(
                             request.user,
                             json_data,
                             raw_text=raw_text,
@@ -88,7 +89,14 @@ def schedule_upload_view(request):
                     ) as error:
                         form.add_error(None, f"Unable to import schedule: {error}")
                     else:
-                        return redirect("schedule_list")
+                        import_year = (
+                            import_record.shifts.order_by("date")
+                            .values_list("date__year", flat=True)
+                            .first()
+                        )
+                        return redirect_to_schedule_year(
+                            import_year or timezone.localdate().year
+                        )
     else:
         form = ScheduleUploadForm()
 
@@ -157,6 +165,14 @@ def save_shifts_api(request):
 @login_required
 @require_http_methods(["GET", "POST"])
 def schedule_list_view(request):
+    current_year = timezone.localdate().year
+    try:
+        selected_year = int(request.GET.get("year") or current_year)
+    except ValueError:
+        return HttpResponseBadRequest("Invalid year.")
+    if not 1 <= selected_year <= 9999:
+        return HttpResponseBadRequest("Invalid year.")
+
     if request.method == "POST":
         if request.POST.get("action") == "save_workweek_start":
             week_start = request.POST.get("week_start")
@@ -172,7 +188,7 @@ def schedule_list_view(request):
                     defaults={"week_start": week_start},
                 )
                 messages.success(request, "Workweek start preference saved.")
-                return redirect("schedule_list")
+                return redirect_to_schedule_year(selected_year)
         elif request.POST.get("action") == "parse_past_hours":
             raw_hours = request.POST.get("past_hours", "")
             try:
@@ -191,23 +207,25 @@ def schedule_list_view(request):
                     f"Saved {len(parsed_shifts)} workday"
                     f"{'' if len(parsed_shifts) == 1 else 's'} from the pasted hours.",
                 )
-                return redirect("schedule_list")
+                return redirect_to_schedule_year(parsed_shifts[0]["date"].year)
             except ValueError as error:
                 messages.error(request, str(error))
         else:
             messages.error(request, "Choose a valid schedule action.")
 
     user_shifts = ShiftEntry.objects.filter(user=request.user)
-    shifts = get_schedule_shifts(request.user)
-    unique_months = {
-        schedule_date.strftime("%B, %Y")
-        for schedule_date in user_shifts.values_list("date", flat=True).distinct()
+    available_years = {
+        current_year,
+        selected_year,
+        *(year.year for year in user_shifts.dates("date", "year", order="DESC")),
     }
-    unique_months = sorted(
-        unique_months,
-        key=lambda month: datetime.strptime(month, "%B, %Y"),
-        reverse=True,
-    )
+    unique_months = [
+        month.strftime("%B, %Y")
+        for month in user_shifts.filter(date__year=selected_year).dates(
+            "date", "month", order="DESC"
+        )
+    ]
+    shifts = get_schedule_shifts(request.user).filter(date__year=selected_year)
 
     return render(
         request,
@@ -215,10 +233,12 @@ def schedule_list_view(request):
         {
             "shifts": shifts,
             "unique_months": unique_months,
+            "available_years": sorted(available_years, reverse=True),
+            "selected_year": selected_year,
             "week_start": get_workweek_start(request.user),
-            "current_year": timezone.localdate().year,
+            "current_year": current_year,
             "past_hours_input": request.POST.get("past_hours", ""),
-            "past_hours_year": request.POST.get("year", timezone.localdate().year),
+            "past_hours_year": request.POST.get("year", selected_year),
         },
     )
 
@@ -226,6 +246,16 @@ def schedule_list_view(request):
 @login_required
 @require_safe
 def schedule_export_pdf_view(request):
+    year_value = request.GET.get("year", "")
+    selected_year = None
+    if year_value:
+        try:
+            selected_year = int(year_value)
+        except ValueError:
+            return HttpResponseBadRequest("Invalid year.")
+        if not 1 <= selected_year <= 9999:
+            return HttpResponseBadRequest("Invalid year.")
+
     start_date_value = request.GET.get("start_date", "")
     start_date = parse_date(start_date_value) if start_date_value else None
     if start_date_value and start_date is None:
@@ -248,7 +278,10 @@ def schedule_export_pdf_view(request):
     if view not in {"table", "calendar"}:
         return HttpResponseBadRequest("Invalid schedule view.")
 
-    all_shifts = list(get_schedule_shifts(request.user))
+    all_shifts_query = get_schedule_shifts(request.user)
+    if selected_year is not None:
+        all_shifts_query = all_shifts_query.filter(date__year=selected_year)
+    all_shifts = list(all_shifts_query)
     shifts = all_shifts.copy()
     if start_date:
         shifts = [shift for shift in shifts if shift.date >= start_date]
@@ -340,6 +373,12 @@ def get_workweek_start(user):
         .first()
         or WorkweekPreference.SUNDAY
     )
+
+
+def redirect_to_schedule_year(year):
+    if year == timezone.localdate().year:
+        return redirect("schedule_list")
+    return redirect(f"{reverse('schedule_list')}?year={year}")
 
 
 def get_schedule_shifts(user):

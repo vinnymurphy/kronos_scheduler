@@ -190,6 +190,18 @@
             <div class="row g-3 align-items-center justify-content-between">
                 <div class="col-12 col-md-8">
                     <div class="row g-2">
+                        <form method="get" class="col-12 col-sm-6 col-md-3">
+                            <label for="filter-year" class="form-label small mb-1">Year</label>
+                            <select id="filter-year"
+                                    name="year"
+                                    onchange="this.form.submit()"
+                                    class="form-select form-select-sm bg-light">
+                                {% for year in available_years %}
+                                    <option value="{{ year }}"
+                                            {% if year == selected_year %}selected{% endif %}>{{ year }}</option>
+                                {% endfor %}
+                            </select>
+                        </form>
                         <!-- Start Date Filter -->
                         <div class="col-12 col-sm-6 col-md-3">
                             <label for="filter-start-date" class="form-label small mb-1">Start date</label>
@@ -366,12 +378,14 @@
     function updateExportLink() {
         const exportLink = document.getElementById('export-schedule-pdf');
         const exportUrl = new URL(exportLink.href);
+        const year = document.getElementById('filter-year').value;
         const startDate = document.getElementById('filter-start-date').value;
         const endDate = document.getElementById('filter-end-date').value;
         const month = document.getElementById('filter-month').value;
         const status = document.getElementById('filter-status').value;
 
         exportUrl.search = '';
+        exportUrl.searchParams.set('year', year);
         if (startDate) exportUrl.searchParams.set('start_date', startDate);
         if (endDate) exportUrl.searchParams.set('end_date', endDate);
         if (month !== 'ALL') exportUrl.searchParams.set('month', month);

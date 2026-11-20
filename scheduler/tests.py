@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from .forms import MAX_JSON_UPLOAD_SIZE
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
@@ -711,6 +712,47 @@ class ScheduleListOrderingTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="scheduler", password="test-pass")
         self.client.force_login(self.user)
+
+    def test_schedule_list_is_bounded_to_selected_year(self):
+        current_year = timezone.localdate().year
+        current_date = date(current_year, 2, 1)
+        previous_date = date(current_year - 1, 12, 1)
+        ShiftEntry.objects.create(user=self.user, date=current_date)
+        ShiftEntry.objects.create(user=self.user, date=previous_date)
+
+        response = self.client.get(reverse("schedule_list"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["selected_year"], current_year)
+        self.assertEqual(
+            list(response.context["shifts"].values_list("date", flat=True)),
+            [current_date],
+        )
+        self.assertEqual(
+            response.context["unique_months"],
+            [current_date.strftime("%B, %Y")],
+        )
+        self.assertEqual(
+            response.context["available_years"],
+            [current_year, current_year - 1],
+        )
+        self.assertContains(response, 'id="filter-year"')
+        self.assertContains(response, "exportUrl.searchParams.set('year', year)")
+
+        response = self.client.get(
+            reverse("schedule_list"),
+            {"year": current_year - 1},
+        )
+        self.assertEqual(response.context["selected_year"], current_year - 1)
+        self.assertEqual(
+            list(response.context["shifts"].values_list("date", flat=True)),
+            [previous_date],
+        )
+
+    def test_schedule_list_rejects_invalid_year_filter(self):
+        response = self.client.get(reverse("schedule_list"), {"year": "not-a-year"})
+
+        self.assertEqual(response.status_code, 400)
 
     def test_schedule_list_orders_latest_date_first_across_months(self):
         entries = [
