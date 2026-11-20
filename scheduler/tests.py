@@ -1,19 +1,25 @@
 import json
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
-from django.test import Client, SimpleTestCase, TestCase
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from .forms import MAX_JSON_UPLOAD_SIZE
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
 from .parsers import parse_past_hours
-from .views import build_calendar_weeks, parse_shift_date
+from .views import (
+    build_calendar_weeks,
+    filter_schedule_shifts,
+    get_schedule_export_filters,
+    parse_shift_date,
+)
 
 PAST_HOURS_SAMPLE = (
     "11/1 7:55 am - 12:15 pm\n"
@@ -73,6 +79,79 @@ class CalendarWeeksTests(SimpleTestCase):
                 )
                 self.assertEqual(weeks[0][0]["date"], expected_start)
                 self.assertEqual(weeks[-1][-1]["date"], expected_end)
+
+
+class ScheduleExportFilterTests(SimpleTestCase):
+    def setUp(self):
+        self.request_factory = RequestFactory()
+
+    def test_get_schedule_export_filters_parses_query_parameters(self):
+        request = self.request_factory.get(
+            "/export/",
+            {
+                "year": "2026",
+                "start_date": "2026-11-01",
+                "end_date": "2026-11-30",
+                "month": "November, 2026",
+                "status": "SCHEDULED",
+                "sort": "ascending",
+                "view": "calendar",
+            },
+        )
+
+        self.assertEqual(
+            get_schedule_export_filters(request),
+            {
+                "year": 2026,
+                "start_date": date(2026, 11, 1),
+                "end_date": date(2026, 11, 30),
+                "month": "November, 2026",
+                "status": "SCHEDULED",
+                "sort_direction": "ascending",
+                "view": "calendar",
+            },
+        )
+
+    def test_get_schedule_export_filters_rejects_invalid_values(self):
+        cases = (
+            ({"year": "not-a-year"}, "Invalid year."),
+            ({"start_date": "11/1/2026"}, "Invalid start date. Use YYYY-MM-DD."),
+            (
+                {"start_date": "2026-11-30", "end_date": "2026-11-01"},
+                "End date must be on or after start date.",
+            ),
+            ({"status": "INVALID"}, "Invalid schedule status."),
+            ({"sort": "random"}, "Invalid sort direction."),
+            ({"view": "calendar-grid"}, "Invalid schedule view."),
+        )
+        for query, error in cases:
+            with self.subTest(query=query):
+                request = self.request_factory.get("/export/", query)
+                with self.assertRaisesMessage(ValueError, error):
+                    get_schedule_export_filters(request)
+
+    def test_filter_schedule_shifts_filters_and_sorts(self):
+        shifts = [
+            SimpleNamespace(date=date(2026, 11, 3), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 2), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 4), is_off=True),
+            SimpleNamespace(date=date(2026, 10, 31), is_off=False),
+            SimpleNamespace(date=date(2026, 11, 5), is_off=False),
+        ]
+
+        filtered = filter_schedule_shifts(
+            shifts,
+            month="November, 2026",
+            status="SCHEDULED",
+            start_date=date(2026, 11, 1),
+            end_date=date(2026, 11, 5),
+            sort_direction="ascending",
+        )
+
+        self.assertEqual(
+            [shift.date for shift in filtered],
+            [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 5)],
+        )
 
 
 class PastHoursTests(TestCase):

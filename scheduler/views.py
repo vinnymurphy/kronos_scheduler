@@ -246,63 +246,31 @@ def schedule_list_view(request):
 @login_required
 @require_safe
 def schedule_export_pdf_view(request):
-    year_value = request.GET.get("year", "")
-    selected_year = None
-    if year_value:
-        try:
-            selected_year = int(year_value)
-        except ValueError:
-            return HttpResponseBadRequest("Invalid year.")
-        if not 1 <= selected_year <= 9999:
-            return HttpResponseBadRequest("Invalid year.")
-
-    start_date_value = request.GET.get("start_date", "")
-    start_date = parse_date(start_date_value) if start_date_value else None
-    if start_date_value and start_date is None:
-        return HttpResponseBadRequest("Invalid start date. Use YYYY-MM-DD.")
-    end_date_value = request.GET.get("end_date", "")
-    end_date = parse_date(end_date_value) if end_date_value else None
-    if end_date_value and end_date is None:
-        return HttpResponseBadRequest("Invalid end date. Use YYYY-MM-DD.")
-    if start_date and end_date and end_date < start_date:
-        return HttpResponseBadRequest("End date must be on or after start date.")
-
-    month = request.GET.get("month", "ALL")
-    status = request.GET.get("status", "ALL")
-    sort_direction = request.GET.get("sort", "descending")
-    view = request.GET.get("view", "table")
-    if status not in {"ALL", "SCHEDULED", "OFF"}:
-        return HttpResponseBadRequest("Invalid schedule status.")
-    if sort_direction not in {"ascending", "descending"}:
-        return HttpResponseBadRequest("Invalid sort direction.")
-    if view not in {"table", "calendar"}:
-        return HttpResponseBadRequest("Invalid schedule view.")
+    try:
+        filters = get_schedule_export_filters(request)
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
 
     all_shifts_query = get_schedule_shifts(request.user)
-    if selected_year is not None:
-        all_shifts_query = all_shifts_query.filter(date__year=selected_year)
+    if filters["year"] is not None:
+        all_shifts_query = all_shifts_query.filter(date__year=filters["year"])
     all_shifts = list(all_shifts_query)
-    shifts = all_shifts.copy()
-    if start_date:
-        shifts = [shift for shift in shifts if shift.date >= start_date]
-    if end_date:
-        shifts = [shift for shift in shifts if shift.date <= end_date]
-    if month != "ALL":
-        shifts = [shift for shift in shifts if shift.date.strftime("%B, %Y") == month]
-    if status == "SCHEDULED":
-        shifts = [shift for shift in shifts if not shift.is_off]
-    elif status == "OFF":
-        shifts = [shift for shift in shifts if shift.is_off]
-    shifts.sort(
-        key=lambda shift: shift.date,
-        reverse=sort_direction == "descending",
+    shifts = filter_schedule_shifts(
+        all_shifts,
+        month=filters["month"],
+        status=filters["status"],
+        start_date=filters["start_date"],
+        end_date=filters["end_date"],
+        sort_direction=filters["sort_direction"],
     )
 
-    if view == "calendar":
-        range_start = start_date or min(
+    if filters["view"] == "calendar":
+        range_start = filters["start_date"] or min(
             (shift.date for shift in all_shifts), default=None
         )
-        range_end = end_date or max((shift.date for shift in all_shifts), default=None)
+        range_end = filters["end_date"] or max(
+            (shift.date for shift in all_shifts), default=None
+        )
         week_start = get_workweek_start(request.user)
         calendar_weeks = build_calendar_weeks(
             shifts, range_start, range_end, week_start
@@ -331,6 +299,73 @@ def schedule_export_pdf_view(request):
     pdf_file = f"schedule-{datetime.now().isoformat()}.pdf"
     response["Content-Disposition"] = f'attachment; filename="{pdf_file}"'
     return response
+
+
+def get_schedule_export_filters(request):
+    year_value = request.GET.get("year", "")
+    selected_year = None
+    if year_value:
+        try:
+            selected_year = int(year_value)
+        except ValueError:
+            raise ValueError("Invalid year.") from None
+        if not 1 <= selected_year <= 9999:
+            raise ValueError("Invalid year.")
+
+    start_date_value = request.GET.get("start_date", "")
+    start_date = parse_date(start_date_value) if start_date_value else None
+    if start_date_value and start_date is None:
+        raise ValueError("Invalid start date. Use YYYY-MM-DD.")
+    end_date_value = request.GET.get("end_date", "")
+    end_date = parse_date(end_date_value) if end_date_value else None
+    if end_date_value and end_date is None:
+        raise ValueError("Invalid end date. Use YYYY-MM-DD.")
+    if start_date and end_date and end_date < start_date:
+        raise ValueError("End date must be on or after start date.")
+
+    month = request.GET.get("month", "ALL")
+    status = request.GET.get("status", "ALL")
+    sort_direction = request.GET.get("sort", "descending")
+    view = request.GET.get("view", "table")
+    if status not in {"ALL", "SCHEDULED", "OFF"}:
+        raise ValueError("Invalid schedule status.")
+    if sort_direction not in {"ascending", "descending"}:
+        raise ValueError("Invalid sort direction.")
+    if view not in {"table", "calendar"}:
+        raise ValueError("Invalid schedule view.")
+    return {
+        "year": selected_year,
+        "start_date": start_date,
+        "end_date": end_date,
+        "month": month,
+        "status": status,
+        "sort_direction": sort_direction,
+        "view": view,
+    }
+
+
+def filter_schedule_shifts(
+    shifts, month, status, start_date, end_date, sort_direction="descending"
+):
+    filtered_shifts = []
+    for shift in shifts:
+        if start_date and shift.date < start_date:
+            continue
+        if end_date and shift.date > end_date:
+            continue
+        if month != "ALL" and shift.date.strftime("%B, %Y") != month:
+            continue
+        if status == "SCHEDULED" and shift.is_off:
+            continue
+        if status == "OFF" and not shift.is_off:
+            continue
+        filtered_shifts.append(shift)
+
+    return sorted(
+        filtered_shifts,
+        key=lambda shift: shift.date,
+        reverse=sort_direction == "descending",
+    )
 
 
 def build_calendar_weeks(shifts, range_start, range_end, week_start):
