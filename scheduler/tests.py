@@ -103,6 +103,71 @@ class PastHoursTests(TestCase):
                 default_year=2026,
             )
 
+    def test_parser_handles_overnight_ranges_and_split_shifts(self):
+        shift = parse_past_hours(
+            "11/6 10:00 pm - 2:00 am and 3:00 am - 4:00 am",
+            default_year=2026,
+        )[0]
+
+        self.assertEqual(shift["total_minutes"], 5 * 60)
+        self.assertEqual(
+            [
+                (segment["start_minute"], segment["end_minute"])
+                for segment in shift["segments"]
+            ],
+            [(22 * 60, 26 * 60), (27 * 60, 28 * 60)],
+        )
+        inferred_end = parse_past_hours(
+            "11/7 10:00 pm - 2:00",
+            default_year=2026,
+        )[0]["segments"][0]
+        self.assertEqual(inferred_end["end"], "2:00 AM")
+        self.assertEqual(inferred_end["minutes"], 4 * 60)
+
+    def test_pasting_overnight_hours_saves_positive_gross_and_break_time(self):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "parse_past_hours",
+                "year": "2026",
+                "past_hours": "11/6 10:00 pm - 2:00 am and 3:00 am - 4:00 am",
+            },
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        entry = ShiftEntry.objects.get(user=self.user, date=date(2026, 11, 6))
+        self.assertEqual(entry.gross_hours, Decimal("6.00"))
+        self.assertEqual(entry.break_hours, Decimal("1.00"))
+        self.assertEqual(entry.worked_minutes, 5 * 60)
+        self.assertEqual(entry.break_time, "2:00 AM - 3:00 AM")
+
+    @patch(
+        "scheduler.views.parse_past_hours",
+        return_value=[
+            {
+                "date": date(2026, 11, 6),
+                "segments": [],
+                "total_minutes": 0,
+            }
+        ],
+    )
+    def test_empty_parsed_segments_show_validation_error(self, parse_hours):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "parse_past_hours",
+                "year": "2026",
+                "past_hours": "11/6",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, "Each workday must include at least one work interval."
+        )
+        self.assertFalse(ShiftEntry.objects.filter(user=self.user).exists())
+        parse_hours.assert_called_once()
+
     def test_pasting_past_hours_saves_calculated_work_and_break_time(self):
         response = self.client.post(
             reverse("schedule_list"),

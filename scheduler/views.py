@@ -183,6 +183,10 @@ def schedule_list_view(request):
                 with transaction.atomic():
                     for shift in parsed_shifts:
                         segments = shift["segments"]
+                        if not segments:
+                            raise ValueError(
+                                "Each workday must include at least one work interval."
+                            )
                         first_segment = segments[0]
                         last_segment = segments[-1]
                         gross_minutes = (
