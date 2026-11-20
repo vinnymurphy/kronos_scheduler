@@ -1,4 +1,5 @@
 import json
+from calendar import day_name
 from datetime import datetime, timedelta
 from itertools import pairwise
 
@@ -23,6 +24,12 @@ from .forms import ScheduleUploadForm
 from .models import ShiftEntry, WorkweekPreference
 from .parsers import minutes_as_hours, parse_kronos_schedule, parse_past_hours
 from .services import import_schedule_json
+
+WEEK_START_WEEKDAY = {
+    WorkweekPreference.SUNDAY: 6,
+    WorkweekPreference.MONDAY: 0,
+    WorkweekPreference.SATURDAY: 5,
+}
 
 
 @login_required
@@ -153,7 +160,8 @@ def schedule_list_view(request):
             valid_starts = dict(WorkweekPreference.WEEK_START_CHOICES)
             if week_start not in valid_starts:
                 messages.error(
-                    request, "Choose Sunday or Monday as the workweek start."
+                    request,
+                    "Choose Sunday, Monday, or Saturday as the workweek start.",
                 )
             else:
                 WorkweekPreference.objects.update_or_create(
@@ -248,12 +256,7 @@ def schedule_list_view(request):
         {
             "shifts": shifts,
             "unique_months": unique_months,
-            "week_start": (
-                WorkweekPreference.objects.filter(user=request.user)
-                .values_list("week_start", flat=True)
-                .first()
-                or WorkweekPreference.SUNDAY
-            ),
+            "week_start": get_workweek_start(request.user),
             "current_year": timezone.localdate().year,
             "past_hours_input": request.POST.get("past_hours", ""),
             "past_hours_year": request.POST.get("year", timezone.localdate().year),
@@ -308,9 +311,18 @@ def schedule_export_pdf_view(request):
             (shift.date for shift in all_shifts), default=None
         )
         range_end = end_date or max((shift.date for shift in all_shifts), default=None)
-        calendar_weeks = build_calendar_weeks(shifts, range_start, range_end)
+        week_start = get_workweek_start(request.user)
+        calendar_weeks = build_calendar_weeks(
+            shifts, range_start, range_end, week_start
+        )
         template_name = "scheduler/schedule_export_calendar_pdf.html"
-        context = {"calendar_weeks": calendar_weeks}
+        first_weekday = WEEK_START_WEEKDAY[week_start]
+        context = {
+            "calendar_weeks": calendar_weeks,
+            "calendar_weekdays": [
+                day_name[(first_weekday + offset) % 7] for offset in range(7)
+            ],
+        }
     else:
         template_name = "scheduler/schedule_export_pdf.html"
         context = {"shifts": shifts}
@@ -329,7 +341,7 @@ def schedule_export_pdf_view(request):
     return response
 
 
-def build_calendar_weeks(shifts, range_start, range_end):
+def build_calendar_weeks(shifts, range_start, range_end, week_start):
     if range_start is None or range_end is None or range_start > range_end:
         return []
 
@@ -337,8 +349,13 @@ def build_calendar_weeks(shifts, range_start, range_end):
     for shift in shifts:
         shifts_by_date.setdefault(shift.date, []).append(shift)
 
-    calendar_start = range_start - timedelta(days=(range_start.weekday() + 2) % 7)
-    calendar_end = range_end + timedelta(days=(4 - range_end.weekday()) % 7)
+    first_weekday = WEEK_START_WEEKDAY[week_start]
+    calendar_start = range_start - timedelta(
+        days=(range_start.weekday() - first_weekday) % 7
+    )
+    calendar_end = range_end + timedelta(
+        days=(first_weekday - 1 - range_end.weekday()) % 7
+    )
     weeks = []
     current_day = calendar_start
     while current_day <= calendar_end:
@@ -355,6 +372,15 @@ def build_calendar_weeks(shifts, range_start, range_end):
             current_day += timedelta(days=1)
         weeks.append(week)
     return weeks
+
+
+def get_workweek_start(user):
+    return (
+        WorkweekPreference.objects.filter(user=user)
+        .values_list("week_start", flat=True)
+        .first()
+        or WorkweekPreference.SUNDAY
+    )
 
 
 def get_schedule_shifts(user):

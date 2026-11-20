@@ -9,7 +9,7 @@ from django.urls import reverse
 
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
 from .parsers import parse_past_hours
-from .views import parse_shift_date
+from .views import build_calendar_weeks, parse_shift_date
 
 PAST_HOURS_SAMPLE = (
     "11/1 7:55 am - 12:15 pm\n"
@@ -38,6 +38,37 @@ class ShiftDateParsingTests(SimpleTestCase):
             ValueError, "Each shift must include a date or month and dayNum."
         ):
             parse_shift_date({"month": "October, 2026"})
+
+
+class CalendarWeeksTests(SimpleTestCase):
+    def test_calendar_boundaries_follow_week_start_preference(self):
+        test_cases = (
+            (
+                WorkweekPreference.SUNDAY,
+                date(2026, 11, 1),
+                date(2026, 11, 7),
+            ),
+            (
+                WorkweekPreference.MONDAY,
+                date(2026, 11, 2),
+                date(2026, 11, 8),
+            ),
+            (
+                WorkweekPreference.SATURDAY,
+                date(2026, 10, 31),
+                date(2026, 11, 6),
+            ),
+        )
+        for week_start, expected_start, expected_end in test_cases:
+            with self.subTest(week_start=week_start):
+                weeks = build_calendar_weeks(
+                    [],
+                    date(2026, 11, 2),
+                    date(2026, 11, 2),
+                    week_start,
+                )
+                self.assertEqual(weeks[0][0]["date"], expected_start)
+                self.assertEqual(weeks[-1][-1]["date"], expected_end)
 
 
 class PastHoursTests(TestCase):
@@ -138,6 +169,22 @@ class PastHoursTests(TestCase):
         self.assertContains(
             self.client.get(reverse("schedule_list")),
             'data-week-start="monday"',
+        )
+
+    def test_saturday_workweek_start_preference_is_supported(self):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {"action": "save_workweek_start", "week_start": "saturday"},
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        self.assertEqual(
+            WorkweekPreference.objects.get(user=self.user).week_start,
+            WorkweekPreference.SATURDAY,
+        )
+        self.assertContains(
+            self.client.get(reverse("schedule_list")),
+            'data-week-start="saturday"',
         )
 
 
@@ -513,9 +560,8 @@ class ScheduleListOrderingTests(TestCase):
         self.assertContains(
             response, "No scheduled dates from the selected start date."
         )
-        self.assertContains(
-            response, "['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']"
-        )
+        self.assertContains(response, "function getWeekStartDay()")
+        self.assertContains(response, "weekdays[(weekStartsOn + offset) % 7]")
         self.assertContains(response, "Monday, November 2, 2026")
         self.assertContains(
             response, 'id="date-column" class="py-3 ps-3" aria-sort="descending"'
@@ -632,6 +678,10 @@ class ScheduleListOrderingTests(TestCase):
     def test_calendar_pdf_uses_continuous_saturday_first_calendar(
         self, render_template, pdf_renderer
     ):
+        WorkweekPreference.objects.create(
+            user=self.user,
+            week_start=WorkweekPreference.SATURDAY,
+        )
         for month, date_str in (
             ("November, 2026", "01 Sunday"),
             ("November, 2026", "02 Monday"),
@@ -658,7 +708,20 @@ class ScheduleListOrderingTests(TestCase):
             render_template.call_args.args[0],
             "scheduler/schedule_export_calendar_pdf.html",
         )
-        weeks = render_template.call_args.args[1]["calendar_weeks"]
+        context = render_template.call_args.args[1]
+        weeks = context["calendar_weeks"]
+        self.assertEqual(
+            context["calendar_weekdays"],
+            [
+                "Saturday",
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+            ],
+        )
         self.assertEqual(len(weeks), 2)
         self.assertEqual(
             [day["date"].isoformat() for day in weeks[0]],

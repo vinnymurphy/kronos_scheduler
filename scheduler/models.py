@@ -210,9 +210,11 @@ class ShiftEntry(models.Model):
 class WorkweekPreference(models.Model):
     SUNDAY = "sunday"
     MONDAY = "monday"
+    SATURDAY = "saturday"
     WEEK_START_CHOICES = (
         (SUNDAY, "Sunday"),
         (MONDAY, "Monday"),
+        (SATURDAY, "Saturday"),
     )
 
     user = models.OneToOneField(
@@ -221,7 +223,7 @@ class WorkweekPreference(models.Model):
         related_name="workweek_preference",
     )
     week_start = models.CharField(
-        max_length=6,
+        max_length=8,
         choices=WEEK_START_CHOICES,
         default=SUNDAY,
     )
