@@ -1,6 +1,8 @@
 import json
 from calendar import day_name
 from datetime import datetime, timedelta
+from decimal import InvalidOperation
+from io import TextIOWrapper
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -41,12 +43,17 @@ def schedule_upload_view(request):
             raw_text = None
 
             # Check if a JSON file was uploaded
-            json_file = request.FILES.get("json_file")
+            json_file = form.cleaned_data.get("json_file")
             if json_file:
                 try:
-                    json_data = json.load(json_file)
+                    with TextIOWrapper(json_file.file, encoding="utf-8") as json_stream:
+                        json_data = json.load(json_stream)
                 except json.JSONDecodeError as e:
                     form.add_error("json_file", f"Invalid JSON file: {e}")
+                except UnicodeDecodeError:
+                    form.add_error(
+                        "json_file", "Uploaded JSON file must use UTF-8 encoding."
+                    )
 
             # Otherwise, check if raw text was pasted
             elif form.cleaned_data.get("raw_text"):
@@ -65,12 +72,23 @@ def schedule_upload_view(request):
                     field = "json_file" if json_file else "raw_text"
                     form.add_error(field, "Schedule data must be a JSON object.")
                 elif json_data:
-                    import_schedule_json(
-                        request.user,
-                        json_data,
-                        raw_text=raw_text,
-                    )
-                    return redirect("schedule_list")
+                    try:
+                        import_schedule_json(
+                            request.user,
+                            json_data,
+                            raw_text=raw_text,
+                        )
+                    except (
+                        DatabaseError,
+                        InvalidOperation,
+                        KeyError,
+                        TypeError,
+                        ValidationError,
+                        ValueError,
+                    ) as error:
+                        form.add_error(None, f"Unable to import schedule: {error}")
+                    else:
+                        return redirect("schedule_list")
     else:
         form = ScheduleUploadForm()
 

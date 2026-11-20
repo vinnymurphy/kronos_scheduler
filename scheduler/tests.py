@@ -4,9 +4,12 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
+from .forms import MAX_JSON_UPLOAD_SIZE
 from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
 from .parsers import parse_past_hours
 from .views import build_calendar_weeks, parse_shift_date
@@ -289,6 +292,109 @@ class KronosTextUploadTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="scheduler")
         self.client.force_login(self.user)
+
+    def test_importing_uploaded_json_file(self):
+        uploaded_file = SimpleUploadedFile(
+            "schedule.json",
+            json.dumps({"schedule_period": "October, 2026", "shifts": []}).encode(),
+            content_type="application/json",
+        )
+
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": uploaded_file},
+        )
+
+        self.assertRedirects(response, reverse("schedule_list"))
+        import_record = ScheduleImport.objects.get(uploaded_by=self.user)
+        self.assertEqual(import_record.schedule_period, "October, 2026")
+
+    def test_upload_and_pasted_text_cannot_be_submitted_together(self):
+        uploaded_file = SimpleUploadedFile(
+            "schedule.json",
+            b'{"schedule_period": "October, 2026", "shifts": []}',
+            content_type="application/json",
+        )
+
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": uploaded_file, "raw_text": "November, 2026"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, "Submit a JSON file or pasted schedule, not both."
+        )
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    def test_uploaded_json_file_must_be_small_enough_and_have_json_extension(self):
+        oversized_file = SimpleUploadedFile(
+            "schedule.json",
+            b" " * (MAX_JSON_UPLOAD_SIZE + 1),
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": oversized_file},
+        )
+        self.assertContains(response, "JSON files must be no larger than 5 MiB.")
+
+        unsupported_file = SimpleUploadedFile(
+            "schedule.txt",
+            b"{}",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": unsupported_file},
+        )
+        self.assertContains(response, "Upload a file with the .json extension.")
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    def test_uploaded_json_reports_invalid_encoding_and_syntax(self):
+        invalid_encoding = SimpleUploadedFile(
+            "schedule.json",
+            b"\xff",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": invalid_encoding},
+        )
+        self.assertContains(response, "Uploaded JSON file must use UTF-8 encoding.")
+
+        invalid_json = SimpleUploadedFile(
+            "schedule.json",
+            b"{",
+            content_type="application/json",
+        )
+        response = self.client.post(
+            reverse("schedule_upload"),
+            {"json_file": invalid_json},
+        )
+        self.assertContains(response, "Invalid JSON file")
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    @patch(
+        "scheduler.views.import_schedule_json",
+        side_effect=[
+            DatabaseError("database unavailable"),
+            ValueError("invalid shift date"),
+        ],
+    )
+    def test_import_failures_are_reported_as_form_errors(self, import_schedule):
+        raw_text = json.dumps({"schedule_period": "October, 2026", "shifts": []})
+        for error_message in ("database unavailable", "invalid shift date"):
+            with self.subTest(error=error_message):
+                response = self.client.post(
+                    reverse("schedule_upload"),
+                    {"raw_text": raw_text},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(
+                    response, f"Unable to import schedule: {error_message}"
+                )
+        self.assertEqual(import_schedule.call_count, 2)
 
     def test_importing_raw_kronos_text_creates_shifts_and_segments(self):
         raw_text = (
