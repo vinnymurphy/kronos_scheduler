@@ -207,6 +207,35 @@ class ShiftEntry(models.Model):
         return f"{self.date} ({status})"
 
 
+class SwimPractice(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="swim_practices",
+    )
+    date = models.DateField()
+    title = models.CharField(max_length=100, default="Swim practice")
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    location = models.CharField(max_length=200, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ("date", "start_time")
+
+    def clean(self):
+        super().clean()
+        if self.start_time and self.end_time and self.start_time >= self.end_time:
+            raise ValidationError({"end_time": "End time must be later than start time."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.title} on {self.date}"
+
+
 class WorkweekPreference(models.Model):
     SUNDAY = "sunday"
     MONDAY = "monday"

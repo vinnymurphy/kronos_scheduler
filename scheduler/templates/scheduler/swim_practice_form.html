@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Edit Swim Practice{% endblock %}
+{% block content %}
+    <div class="container mt-4">
+        <h2>Edit swim practice</h2>
+        <form method="post" class="mt-3">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button type="submit" class="btn btn-success">Save changes</button>
+            <a href="{% url 'schedule_list' %}?year={{ practice.date.year }}&month={{ practice.date|date:'F' }},%20{{ practice.date.year }}"
+               class="btn btn-outline-secondary">Cancel</a>
+        </form>
+    </div>
+{% endblock %}

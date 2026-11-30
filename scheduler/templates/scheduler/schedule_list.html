@@ -35,6 +35,14 @@
             font-weight: 700;
         }
 
+        .practice-row {
+            background: #f0fff4;
+        }
+
+        .calendar-practice {
+            color: #146c43;
+        }
+
         .hours-summary-table th,
         .hours-summary-table td {
             white-space: nowrap;
@@ -56,8 +64,8 @@
 {% block content %}
     <div class="row mb-4 align-items-center">
         <div class="col">
-            <h2 class="fw-bold text-dark mb-1">Saved Work Shifts</h2>
-            <p class="text-muted small mb-0">Manage, review, and filter your stored Kronos schedule entries.</p>
+            <h2 class="fw-bold text-dark mb-1">Saved Schedules</h2>
+            <p class="text-muted small mb-0">View Lowe's work shifts alongside swim team practices.</p>
         </div>
         <div class="col-auto">
             <div class="d-flex gap-2">
@@ -82,13 +90,27 @@
     {% endif %}
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white">
+            <h3 class="h5 mb-0">Add swim practice</h3>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small">Practices are kept separate from Lowe’s worked hours. Add multiple practices on the same day if needed.</p>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_swim_practice">
+                {{ practice_form.as_p }}
+                <button class="btn btn-success btn-sm" type="submit">Save swim practice</button>
+            </form>
+        </div>
+    </div>
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-header bg-white">
             <h3 class="h5 mb-0">Add past work hours</h3>
         </div>
         <div class="card-body">
             <p class="text-muted small">
-                Enter one date per line, then one or more work ranges. Split ranges with
+                Enter one date per line, then one or more Lowe's work ranges. Split ranges with
                 "and" or semicolons. If a date omits its year, the year below is used.
-                Saving replaces any existing entry on those dates.
+                Saving replaces the existing Lowe's entry on those dates.
             </p>
             <form method="post">
                 {% csrf_token %}
@@ -126,7 +148,7 @@
         <div class="card-header bg-white d-flex flex-wrap gap-3 justify-content-between align-items-center">
             <div>
                 <h3 id="biweekly-summary-title" class="h5 mb-1">Biweekly hours summary</h3>
-                <p id="summary-visible-range" class="text-muted small mb-0">Based on visible schedule entries</p>
+                <p id="summary-visible-range" class="text-muted small mb-0">Lowe's worked hours only</p>
             </div>
             <form method="post" class="d-flex gap-2 align-items-center">
                 {% csrf_token %}
@@ -144,7 +166,7 @@
         </div>
         <div class="card-body">
             <p class="small text-muted">
-                Worked hours exclude recorded breaks. Overtime is estimated as hours over 40
+                Swim practices are excluded. Lowe's worked hours exclude recorded breaks. Overtime is estimated as hours over 40
                 in each configured workweek; periods pair consecutive workweeks from the
                 first visible workweek. This is a planning estimate, not a payroll determination.
             </p>
@@ -208,6 +230,7 @@
                             <input type="date"
                                    id="filter-start-date"
                                    oninput="applyFilters()"
+                                   value="{{ selected_start_date|date:'Y-m-d' }}"
                                    class="form-control form-control-sm bg-light"
                                    aria-describedby="start-date-help">
                             <div id="start-date-help" class="form-text">Beginning of visible range.</div>
@@ -217,16 +240,21 @@
                             <input type="date"
                                    id="filter-end-date"
                                    oninput="applyFilters()"
+                                   value="{{ selected_end_date|date:'Y-m-d' }}"
                                    class="form-control form-control-sm bg-light">
                         </div>
                         <!-- Month Filter -->
                         <div class="col-12 col-sm-6 col-md-3">
                             <select id="filter-month"
-                                    onchange="applyFilters()"
+                                    onchange="changeMonthFilter()"
                                     class="form-select form-select-sm bg-light">
-                                <option value="ALL">All Months</option>
-                                {% for m in unique_months %}
-                                    <option value="{{ m }}">{{ m }}</option>
+                                <option value="ALL"
+                                        {% if selected_month == "ALL" %}selected{% endif %}>All Months</option>
+                                {% for option in month_options %}
+                                    <option value="{{ option.label }}"
+                                            data-range-start="{{ option.start|date:'Y-m-d' }}"
+                                            data-range-end="{{ option.end|date:'Y-m-d' }}"
+                                            {% if selected_month == option.label %}selected{% endif %}>{{ option.label }}</option>
                                 {% endfor %}
                             </select>
                         </div>
@@ -277,15 +305,16 @@
                                 Day and date <span id="sort-date-icon" aria-hidden="true">↓</span>
                             </button>
                         </th>
-                        <th class="py-3">Shift Time</th>
-                        <th class="py-3">Gross Hours</th>
-                        <th class="py-3">Break Time</th>
-                        <th class="py-3 pe-3">Status</th>
+                        <th class="py-3">Schedule</th>
+                        <th class="py-3">Hours</th>
+                        <th class="py-3">Break / Details</th>
+                        <th class="py-3 pe-3">Status / Actions</th>
                     </tr>
                 </thead>
                 <tbody id="shift-table-body">
                     {% for s in shifts %}
-                        <tr class="shift-row"
+                        <tr class="schedule-row shift-row"
+                            data-entry-type="lowes"
                             data-month="{{ s.date|date:'F, Y' }}"
                             data-date="{{ s.date|date:'Y-m-d' }}"
                             data-status="{% if s.is_off %}OFF{% else %}SCHEDULED{% endif %}"
@@ -294,7 +323,10 @@
                             data-break-time="{{ s.break_time|default:'' }}"
                             data-break-hours="{{ s.break_hours }}"
                             data-worked-minutes="{{ s.worked_minutes|default_if_none:'' }}">
-                            <td class="py-3 ps-3 fw-bold text-secondary">{{ s.date|date:"l, F j, Y" }}</td>
+                            <td class="py-3 ps-3 fw-bold text-secondary">
+                                {{ s.date|date:"l, F j, Y" }}
+                                <span class="badge text-bg-primary ms-1">Lowe's</span>
+                            </td>
                             <td class="py-3">
                                 {% if s.overall_time %}
                                     <span class="text-dark fw-medium">{{ s.overall_time }}</span>
@@ -303,7 +335,9 @@
                                 {% endif %}
                             </td>
                             <td class="py-3 fw-bold text-success">{{ s.gross_hours }} hrs</td>
-                            <td class="py-3 text-warning-emphasis">{{ s.break_hours }} hrs</td>
+                            <td class="py-3 text-warning-emphasis">
+                                {% if s.break_time %}{{ s.break_time }} ({{ s.break_hours }} hrs){% else %}-{% endif %}
+                            </td>
                             <td class="py-3 pe-3">
                                 {% if s.is_off %}
                                     <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">Off / None</span>
@@ -312,20 +346,59 @@
                                 {% endif %}
                             </td>
                         </tr>
-                    {% empty %}
-                        <tr id="empty-row">
-                            <td colspan="5" class="text-center py-5 text-muted">
-                                <i class="fa-regular fa-calendar-xmark fs-3 mb-2 d-block"></i>
-                                No saved shifts found. Parse and save some shifts from the parser tool first!
+                    {% endfor %}
+                    {% for practice in swim_practices %}
+                        <tr class="schedule-row practice-row"
+                            data-entry-type="swim"
+                            data-month="{{ practice.date|date:'F, Y' }}"
+                            data-date="{{ practice.date|date:'Y-m-d' }}"
+                            data-status="SCHEDULED"
+                            data-overall-time="{{ practice.start_time|time:'g:i A' }} - {{ practice.end_time|time:'g:i A' }}"
+                            data-title="{{ practice.title }}"
+                            data-location="{{ practice.location }}">
+                            <td class="py-3 ps-3 fw-bold text-secondary">
+                                {{ practice.date|date:"l, F j, Y" }}
+                                <span class="badge text-bg-success ms-1">Swim team</span>
+                            </td>
+                            <td class="py-3 text-success fw-medium">
+                                {{ practice.title }}
+                                <br>
+                                <span class="small">{{ practice.start_time|time:"g:i A" }} - {{ practice.end_time|time:"g:i A" }}</span>
+                            </td>
+                            <td class="py-3">-</td>
+                            <td class="py-3">
+                                {% if practice.location %}<div>{{ practice.location }}</div>{% endif %}
+                                {% if practice.notes %}<small class="text-muted">{{ practice.notes }}</small>{% endif %}
+                                {% if not practice.location and not practice.notes %}-{% endif %}
+                            </td>
+                            <td class="py-3 pe-3">
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">Practice</span>
+                                <a class="btn btn-outline-success btn-sm ms-1"
+                                   href="{% url 'swim_practice_edit' practice.id %}">Edit</a>
+                                <form method="post"
+                                      action="{% url 'swim_practice_delete' practice.id %}"
+                                      class="d-inline">
+                                    {% csrf_token %}
+                                    <button class="btn btn-outline-danger btn-sm ms-1" type="submit">Delete</button>
+                                </form>
                             </td>
                         </tr>
                     {% endfor %}
+                    {% if not shifts and not swim_practices %}
+                        <tr id="empty-row">
+                            <td colspan="5" class="text-center py-5 text-muted">
+                                <i class="fa-regular fa-calendar-xmark fs-3 mb-2 d-block"></i>
+                                No saved schedule entries found. Add a practice or import your Lowe's schedule.
+                            </td>
+                        </tr>
+                    {% endif %}
                 </tbody>
             </table>
         </div>
     </div>
     <section id="calendar-view"
              class="card shadow-sm border-0 d-none"
+             data-week-start="{{ calendar_week_start }}"
              aria-label="Schedule calendar">
         <div class="card-body">
             <div id="calendar-months" class="row g-3"></div>
@@ -335,10 +408,12 @@
 {% block extra_js %}
     <script>
     let dateSortDirection = 'descending';
-    let currentScheduleView = 'table';
+    let currentScheduleView = 'calendar';
     const overtimeThresholdMinutes = 40 * 60;
 
     document.addEventListener('DOMContentLoaded', () => {
+        sortScheduleRows();
+        switchScheduleView('calendar');
         applyFilters();
     });
 
@@ -357,22 +432,28 @@
 
     function toggleDateSort() {
         dateSortDirection = dateSortDirection === 'descending' ? 'ascending' : 'descending';
+        sortScheduleRows();
         const dateColumn = document.getElementById('date-column');
         const sortButton = document.getElementById('sort-date');
         const sortIcon = document.getElementById('sort-date-icon');
-        const rows = Array.from(document.querySelectorAll('.shift-row'));
-
-        rows.sort((a, b) => {
-            const comparison = a.dataset.date.localeCompare(b.dataset.date);
-            return dateSortDirection === 'ascending' ? comparison : -comparison;
-        });
-        rows.forEach(row => document.getElementById('shift-table-body').appendChild(row));
 
         dateColumn.setAttribute('aria-sort', dateSortDirection);
         const sortOrder = dateSortDirection === 'ascending' ? 'earliest to latest' : 'latest to earliest';
         sortButton.setAttribute('aria-label', `Sort by day and date, ${sortOrder}`);
         sortIcon.textContent = dateSortDirection === 'ascending' ? '↑' : '↓';
         updateExportLink();
+    }
+
+    function sortScheduleRows() {
+        const dateColumn = document.getElementById('date-column');
+        const rows = Array.from(document.querySelectorAll('.schedule-row'));
+
+        rows.sort((a, b) => {
+            const comparison = a.dataset.date.localeCompare(b.dataset.date);
+            return dateSortDirection === 'ascending' ? comparison : -comparison;
+        });
+        rows.forEach(row => document.getElementById('shift-table-body').appendChild(row));
+        if (dateColumn) dateColumn.setAttribute('aria-sort', dateSortDirection);
     }
 
     function updateExportLink() {
@@ -392,6 +473,10 @@
         if (status !== 'ALL') exportUrl.searchParams.set('status', status);
         exportUrl.searchParams.set('sort', document.getElementById('date-column').getAttribute('aria-sort'));
         exportUrl.searchParams.set('view', currentScheduleView);
+        exportUrl.searchParams.set(
+            'calendar_week_start',
+            document.getElementById('calendar-view').dataset.weekStart
+        );
         exportLink.href = exportUrl;
     }
 
@@ -401,7 +486,7 @@
         const selectedMonth = document.getElementById('filter-month').value;
         const selectedStatus = document.getElementById('filter-status').value;
 
-        const rows = document.querySelectorAll('.shift-row');
+        const rows = document.querySelectorAll('.schedule-row');
         let visibleCount = 0;
 
         rows.forEach(row => {
@@ -428,11 +513,20 @@
         renderCalendar();
     }
 
+    function changeMonthFilter() {
+        const selectedOption = document.getElementById('filter-month').selectedOptions[0];
+        document.getElementById('filter-start-date').value =
+            selectedOption.dataset.rangeStart || '';
+        document.getElementById('filter-end-date').value =
+            selectedOption.dataset.rangeEnd || '';
+        applyFilters();
+    }
+
     function renderBiweeklySummary() {
         const rows = Array.from(document.querySelectorAll('.shift-row'))
             .filter(row => row.style.display !== 'none');
         const summaryBody = document.getElementById('biweekly-summary-body');
-        const weekStartsOn = getWeekStartDay();
+        const weekStartsOn = getWorkweekStartDay();
         const weeklyMinutes = new Map();
         const visibleDates = [];
         let totalMinutes = 0;
@@ -541,19 +635,24 @@
         return `${Math.floor(wholeMinutes / 60)}h ${String(wholeMinutes % 60).padStart(2, '0')}m`;
     }
 
-    function getWeekStartDay() {
+    function getWorkweekStartDay() {
         const weekStart = document.getElementById('biweekly-summary').dataset.weekStart;
+        return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
+    }
+
+    function getCalendarWeekStartDay() {
+        const weekStart = document.getElementById('calendar-view').dataset.weekStart;
         return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
     }
 
     function renderCalendar() {
         const container = document.getElementById('calendar-months');
-        const allRows = Array.from(document.querySelectorAll('.shift-row'));
+        const allRows = Array.from(document.querySelectorAll('.schedule-row'));
         const visibleRows = allRows.filter(row => row.style.display !== 'none');
         container.replaceChildren();
 
         if (allRows.length === 0) {
-            container.textContent = 'No saved shifts found.';
+            container.textContent = 'No saved schedule entries found.';
             return;
         }
 
@@ -562,8 +661,12 @@
             return;
         }
         const dates = visibleRows.map(row => row.dataset.date).sort();
-        const startDate = document.getElementById('filter-start-date').value || dates[0];
-        const endDate = document.getElementById('filter-end-date').value || dates[dates.length - 1];
+        const monthFilter = document.getElementById('filter-month');
+        const selectedMonth = monthFilter.selectedOptions[0];
+        const startDate = document.getElementById('filter-start-date').value ||
+            selectedMonth.dataset.rangeStart || dates[0];
+        const endDate = document.getElementById('filter-end-date').value ||
+            selectedMonth.dataset.rangeEnd || dates[dates.length - 1];
         if (startDate > endDate) {
             container.textContent = 'No scheduled dates from the selected start date.';
             return;
@@ -578,7 +681,7 @@
 
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
-        const weekStartsOn = getWeekStartDay();
+        const weekStartsOn = getCalendarWeekStartDay();
         const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         for (let offset = 0; offset < 7; offset++) {
             const weekday = document.createElement('div');
@@ -620,12 +723,18 @@
 
             (shiftsByDate.get(isoDate) || []).forEach(row => {
                 if (row.dataset.status === 'OFF') return;
-
                 const details = document.createElement('div');
-                details.className = 'mt-1 text-primary';
-                details.textContent = `${row.dataset.overallTime} · ${row.dataset.grossHours} hrs`;
+                if (row.dataset.entryType === 'swim') {
+                    details.className = 'mt-1 calendar-practice';
+                    details.textContent =
+                        `Swim: ${row.dataset.title} · ${row.dataset.overallTime}` +
+                        (row.dataset.location ? ` · ${row.dataset.location}` : '');
+                } else {
+                    details.className = 'mt-1 text-primary';
+                    details.textContent = `${row.dataset.overallTime} · ${row.dataset.grossHours} hrs`;
+                }
                 dayCell.appendChild(details);
-                if (row.dataset.breakTime) {
+                if (row.dataset.entryType !== 'swim' && row.dataset.breakTime) {
                     const breakDetails = document.createElement('div');
                     breakDetails.className = 'small text-warning-emphasis';
                     breakDetails.textContent =

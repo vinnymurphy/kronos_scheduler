@@ -41,9 +41,9 @@
             <thead>
                 <tr>
                     <th>Day and date</th>
-                    <th>Shift time</th>
-                    <th>Gross hours</th>
-                    <th>Break time</th>
+                    <th>Schedule / time</th>
+                    <th>Work hours</th>
+                    <th>Break / details</th>
                     <th>Status</th>
                 </tr>
             </thead>
@@ -51,16 +51,26 @@
                 {% for shift in shifts %}
                     <tr>
                         <td>{{ shift.date|date:"l, F j, Y" }}</td>
-                        <td>{{ shift.overall_time|default:"-" }}</td>
-                        <td>{{ shift.gross_hours }} hrs</td>
                         <td>
-                            {% if shift.break_time %}
+                            {% if shift.schedule_type == "swim" %}
+                                Swim team — {{ shift.title }}
+                                <br>
+                                {{ shift.overall_time }}
+                            {% else %}
+                                Lowe's — {{ shift.overall_time|default:"-" }}
+                            {% endif %}
+                        </td>
+                        <td>{% if shift.schedule_type == "swim" %}-{% else %}{{ shift.gross_hours }} hrs{% endif %}</td>
+                        <td>
+                            {% if shift.schedule_type == "swim" %}
+                                {{ shift.location }}{% if shift.notes %}<br>{{ shift.notes }}{% endif %}
+                            {% elif shift.break_time %}
                                 {{ shift.break_time }} ({{ shift.break_hours }} hrs)
                             {% else %}
                                 -
                             {% endif %}
                         </td>
-                        <td>{% if shift.is_off %}Off / None{% else %}Scheduled{% endif %}</td>
+                        <td>{% if shift.schedule_type == "swim" %}Practice{% elif shift.is_off %}Off / None{% else %}Scheduled{% endif %}</td>
                     </tr>
                 {% empty %}
                     <tr>

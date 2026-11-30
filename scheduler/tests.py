@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,7 +12,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .forms import MAX_JSON_UPLOAD_SIZE
-from .models import ScheduleImport, Shift, ShiftEntry, WorkweekPreference
+from .models import (
+    ScheduleImport,
+    Shift,
+    ShiftEntry,
+    SwimPractice,
+    WorkweekPreference,
+)
 from .parsers import parse_past_hours
 from .views import (
     build_calendar_weeks,
@@ -109,6 +115,7 @@ class ScheduleExportFilterTests(SimpleTestCase):
                 "status": "SCHEDULED",
                 "sort_direction": "ascending",
                 "view": "calendar",
+                "calendar_week_start": None,
             },
         )
 
@@ -123,6 +130,7 @@ class ScheduleExportFilterTests(SimpleTestCase):
             ({"status": "INVALID"}, "Invalid schedule status."),
             ({"sort": "random"}, "Invalid sort direction."),
             ({"view": "calendar-grid"}, "Invalid schedule view."),
+            ({"calendar_week_start": "friday"}, "Invalid calendar week start."),
         )
         for query, error in cases:
             with self.subTest(query=query):
@@ -792,6 +800,31 @@ class ScheduleListOrderingTests(TestCase):
         self.user = User.objects.create_user(username="scheduler", password="test-pass")
         self.client.force_login(self.user)
 
+    def test_schedule_page_defaults_to_last_saturday_through_friday(self):
+        today = timezone.localdate()
+        last_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
+
+        response = self.client.get(reverse("schedule_list"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["selected_start_date"],
+            last_saturday,
+        )
+        self.assertEqual(
+            response.context["selected_end_date"],
+            last_saturday + timedelta(days=6),
+        )
+        self.assertEqual(
+            response.context["calendar_week_start"],
+            WorkweekPreference.SATURDAY,
+        )
+        self.assertEqual(
+            response.context["week_start"],
+            WorkweekPreference.SUNDAY,
+        )
+        self.assertContains(response, "let currentScheduleView = 'calendar'")
+
     def test_schedule_list_is_bounded_to_selected_year(self):
         current_year = timezone.localdate().year
         current_date = date(current_year, 2, 1)
@@ -809,7 +842,10 @@ class ScheduleListOrderingTests(TestCase):
         )
         self.assertEqual(
             response.context["unique_months"],
-            [current_date.strftime("%B, %Y")],
+            [
+                f"{datetime(current_year, month, 1).strftime('%B, %Y')}"
+                for month in range(1, 13)
+            ],
         )
         self.assertEqual(
             response.context["available_years"],
@@ -877,14 +913,14 @@ class ScheduleListOrderingTests(TestCase):
         self.assertNotContains(response, "Off / None ·")
         self.assertContains(
             response,
-            "const endDate = document.getElementById('filter-end-date').value || dates[dates.length - 1]",
+            "selectedMonth.dataset.rangeEnd || dates[dates.length - 1]",
         )
         self.assertContains(response, "for (let date = start; date <= end;")
         self.assertContains(response, "container.appendChild(grid)")
         self.assertContains(
             response, "No scheduled dates from the selected start date."
         )
-        self.assertContains(response, "function getWeekStartDay()")
+        self.assertContains(response, "function getWorkweekStartDay()")
         self.assertContains(response, "weekdays[(weekStartsOn + offset) % 7]")
         self.assertContains(response, "Monday, November 2, 2026")
         self.assertContains(
@@ -898,6 +934,176 @@ class ScheduleListOrderingTests(TestCase):
         )
         self.assertContains(response, "getAttribute('aria-sort')")
         self.assertContains(response, "earliest to latest")
+
+    def test_swim_practices_share_calendar_without_replacing_work_shifts(self):
+        practice_date = date(2026, 12, 3)
+        ShiftEntry.objects.create(
+            user=self.user,
+            date=practice_date,
+            overall_time="9:00 AM - 5:00 PM",
+            gross_hours=8,
+            break_hours=1,
+        )
+
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "save_swim_practice",
+                "date": practice_date.isoformat(),
+                "title": "Senior practice",
+                "start_time": "18:00",
+                "end_time": "19:30",
+                "location": "North Pool",
+                "notes": "Bring fins",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            f"{reverse('schedule_list')}?year=2026&month=December%2C+2026",
+        )
+        self.assertEqual(ShiftEntry.objects.filter(user=self.user).count(), 1)
+        practice = SwimPractice.objects.get(user=self.user, date=practice_date)
+        self.assertEqual(practice.title, "Senior practice")
+
+        response = self.client.get(
+            reverse("schedule_list"),
+            {"year": 2026, "month": "December, 2026"},
+        )
+        self.assertContains(response, "9:00 AM - 5:00 PM")
+        self.assertContains(response, "6:00 PM - 7:30 PM")
+        self.assertContains(response, "North Pool")
+        self.assertEqual(response.context["selected_month"], "December, 2026")
+        self.assertContains(response, 'data-range-start="2026-12-01"')
+        self.assertContains(response, 'data-range-end="2026-12-31"')
+
+    def test_multiple_practices_can_be_saved_on_one_day(self):
+        for start_time, end_time in (("06:00", "07:00"), ("18:00", "19:00")):
+            response = self.client.post(
+                reverse("schedule_list"),
+                {
+                    "action": "save_swim_practice",
+                    "date": "2026-12-03",
+                    "title": "Swim practice",
+                    "start_time": start_time,
+                    "end_time": end_time,
+                },
+            )
+            self.assertEqual(response.status_code, 302)
+
+        self.assertEqual(
+            SwimPractice.objects.filter(user=self.user, date="2026-12-03").count(),
+            2,
+        )
+
+    def test_swim_practice_rejects_end_time_before_start_time(self):
+        response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "save_swim_practice",
+                "date": "2026-12-03",
+                "title": "Swim practice",
+                "start_time": "19:00",
+                "end_time": "18:00",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "End time must be later than start time.")
+        self.assertFalse(SwimPractice.objects.exists())
+
+    def test_swim_practice_delete_is_scoped_to_the_logged_in_user(self):
+        practice = SwimPractice.objects.create(
+            user=self.user,
+            date="2026-12-03",
+            start_time="18:00",
+            end_time="19:00",
+        )
+        other_user = User.objects.create_user(username="other-coach")
+        other_practice = SwimPractice.objects.create(
+            user=other_user,
+            date="2026-12-03",
+            start_time="18:00",
+            end_time="19:00",
+        )
+
+        response = self.client.post(
+            reverse("swim_practice_delete", args=[practice.pk]),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(SwimPractice.objects.filter(pk=practice.pk).exists())
+        self.assertTrue(SwimPractice.objects.filter(pk=other_practice.pk).exists())
+
+    def test_swim_practice_can_be_edited_by_its_owner(self):
+        practice = SwimPractice.objects.create(
+            user=self.user,
+            date="2026-12-03",
+            title="Morning practice",
+            start_time="06:00",
+            end_time="07:00",
+        )
+
+        response = self.client.post(
+            reverse("swim_practice_edit", args=[practice.pk]),
+            {
+                "date": "2026-12-04",
+                "title": "Evening practice",
+                "start_time": "18:00",
+                "end_time": "19:30",
+                "location": "North Pool",
+                "notes": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        practice.refresh_from_db()
+        self.assertEqual(practice.date, date(2026, 12, 4))
+        self.assertEqual(practice.title, "Evening practice")
+        self.assertEqual(practice.location, "North Pool")
+
+    @patch("scheduler.views.HTML")
+    @patch("scheduler.views.render_to_string", return_value="<table></table>")
+    def test_december_calendar_export_includes_practices_and_full_month(
+        self, render_template, pdf_renderer
+    ):
+        practice_date = date(2026, 12, 3)
+        SwimPractice.objects.create(
+            user=self.user,
+            date=practice_date,
+            title="Senior practice",
+            start_time="18:00",
+            end_time="19:30",
+            location="North Pool",
+        )
+        ShiftEntry.objects.create(
+            user=self.user,
+            date=practice_date,
+            overall_time="9:00 AM - 5:00 PM",
+            gross_hours=8,
+        )
+        pdf_renderer.return_value.write_pdf.return_value = b"%PDF test"
+
+        response = self.client.get(
+            reverse("schedule_export_pdf"),
+            {"year": 2026, "month": "December, 2026", "view": "calendar"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        context = render_template.call_args.args[1]
+        weeks = context["calendar_weeks"]
+        self.assertEqual(weeks[0][0]["date"], date(2026, 11, 29))
+        self.assertEqual(weeks[-1][-1]["date"], date(2027, 1, 2))
+        december_day = next(
+            day for week in weeks for day in week if day["date"] == practice_date
+        )
+        self.assertEqual(
+            {entry.schedule_type for entry in december_day["shifts"]},
+            {"lowes", "swim"},
+        )
+        self.assertEqual(
+            render_template.call_args.args[0],
+            "scheduler/schedule_export_calendar_pdf.html",
+        )
 
     def test_schedule_pdf_contains_only_the_users_schedule_table(self):
         ShiftEntry.objects.create(
@@ -1066,6 +1272,45 @@ class ScheduleListOrderingTests(TestCase):
         )
         self.assertTrue(weeks[0][2]["month_label"])
         self.assertEqual(weeks[1][0]["date"].isoformat(), "2026-11-07")
+
+    @patch("scheduler.views.HTML")
+    @patch("scheduler.views.render_to_string", return_value="<table></table>")
+    def test_week_pdf_can_start_saturday_without_changing_workweek_preference(
+        self, render_template, pdf_renderer
+    ):
+        preference = WorkweekPreference.objects.create(
+            user=self.user,
+            week_start=WorkweekPreference.SUNDAY,
+        )
+        pdf_renderer.return_value.write_pdf.return_value = b"%PDF test"
+
+        response = self.client.get(
+            reverse("schedule_export_pdf"),
+            {
+                "view": "calendar",
+                "start_date": "2026-11-28",
+                "end_date": "2026-12-04",
+                "calendar_week_start": "saturday",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        context = render_template.call_args.args[1]
+        self.assertEqual(
+            context["calendar_weekdays"],
+            [
+                "Saturday",
+                "Sunday",
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+            ],
+        )
+        self.assertEqual(len(context["calendar_weeks"]), 1)
+        preference.refresh_from_db()
+        self.assertEqual(preference.week_start, WorkweekPreference.SUNDAY)
 
     @patch("scheduler.views.HTML")
     def test_calendar_pdf_template_leaves_off_shift_details_blank(self, pdf_renderer):

@@ -1,8 +1,18 @@
 from pathlib import Path
+from typing import ClassVar
 
 from django.core.exceptions import ValidationError
-from django.forms import CharField, FileField, Form, Textarea
-from django.forms.widgets import FileInput
+from django.forms import (
+    CharField,
+    FileField,
+    Form,
+    ModelForm,
+    Textarea,
+    TimeInput,
+)
+from django.forms.widgets import DateInput, FileInput
+
+from .models import SwimPractice
 
 MAX_JSON_UPLOAD_SIZE = 5 * 1024 * 1024
 
@@ -40,3 +50,15 @@ class ScheduleUploadForm(Form):
         if Path(uploaded_file.name).suffix.lower() != ".json":
             raise ValidationError("Upload a file with the .json extension.")
         return uploaded_file
+
+
+class SwimPracticeForm(ModelForm):
+    class Meta:
+        model = SwimPractice
+        fields = ("date", "title", "start_time", "end_time", "location", "notes")
+        widgets: ClassVar[dict[str, object]] = {
+            "date": DateInput(attrs={"type": "date"}),
+            "start_time": TimeInput(attrs={"type": "time"}, format="%H:%M"),
+            "end_time": TimeInput(attrs={"type": "time"}, format="%H:%M"),
+            "notes": Textarea(attrs={"rows": 2}),
+        }

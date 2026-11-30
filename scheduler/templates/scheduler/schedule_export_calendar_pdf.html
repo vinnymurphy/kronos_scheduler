@@ -64,6 +64,11 @@
                 font-size: 7pt;
             }
 
+            .practice {
+                color: #146c43;
+                font-weight: bold;
+            }
+
             tr {
                 page-break-inside: avoid;
             }
@@ -89,8 +94,16 @@
                                     {% endif %}
                                     <div class="date-number">{{ day.date|date:"j" }}</div>
                                     {% for shift in day.shifts %}
-                                        {% if shift.overall_time %}
-                                            <div class="shift">{{ shift.overall_time }} · {{ shift.gross_hours }} hrs</div>
+                                        {% if shift.schedule_type == "swim" %}
+                                            <div class="shift practice">
+                                                Swim: {{ shift.title }}
+                                                <br>
+                                                {{ shift.overall_time }}
+                                                {% if shift.location %}<br>{{ shift.location }}{% endif %}
+                                                {% if shift.notes %}<br>{{ shift.notes }}{% endif %}
+                                            </div>
+                                        {% elif shift.overall_time %}
+                                            <div class="shift"><strong>Lowe's</strong> {{ shift.overall_time }} · {{ shift.gross_hours }} hrs</div>
                                             {% if shift.break_time %}
                                                 <div class="break">Break: {{ shift.break_time }} ({{ shift.break_hours }} hrs)</div>
                                             {% endif %}

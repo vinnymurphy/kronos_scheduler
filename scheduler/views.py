@@ -1,15 +1,17 @@
 import json
-from calendar import day_name
+from calendar import day_name, month_name
 from datetime import datetime, timedelta
 from decimal import InvalidOperation
 from io import TextIOWrapper
+from types import SimpleNamespace
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
@@ -22,8 +24,8 @@ from django.views.decorators.http import (
 )
 from weasyprint import HTML
 
-from .forms import ScheduleUploadForm
-from .models import ShiftEntry, WorkweekPreference
+from .forms import ScheduleUploadForm, SwimPracticeForm
+from .models import ShiftEntry, SwimPractice, WorkweekPreference
 from .parsers import parse_kronos_schedule, parse_past_hours
 from .services import import_schedule_json, save_api_shift, save_pasted_shift
 
@@ -173,8 +175,17 @@ def schedule_list_view(request):
     if not 1 <= selected_year <= 9999:
         return HttpResponseBadRequest("Invalid year.")
 
+    practice_form = SwimPracticeForm()
     if request.method == "POST":
-        if request.POST.get("action") == "save_workweek_start":
+        if request.POST.get("action") == "save_swim_practice":
+            practice_form = SwimPracticeForm(request.POST)
+            if practice_form.is_valid():
+                practice = practice_form.save(commit=False)
+                practice.user = request.user
+                practice.save()
+                messages.success(request, "Swim practice saved.")
+                return redirect_to_schedule_month(practice.date.year, practice.date.month)
+        elif request.POST.get("action") == "save_workweek_start":
             week_start = request.POST.get("week_start")
             valid_starts = dict(WorkweekPreference.WEEK_START_CHOICES)
             if week_start not in valid_starts:
@@ -214,27 +225,78 @@ def schedule_list_view(request):
             messages.error(request, "Choose a valid schedule action.")
 
     user_shifts = ShiftEntry.objects.filter(user=request.user)
+    user_practices = SwimPractice.objects.filter(user=request.user)
     available_years = {
         current_year,
         selected_year,
         *(year.year for year in user_shifts.dates("date", "year", order="DESC")),
+        *(year.year for year in user_practices.dates("date", "year", order="DESC")),
     }
-    unique_months = [
-        month.strftime("%B, %Y")
-        for month in user_shifts.filter(date__year=selected_year).dates(
-            "date", "month", order="DESC"
+    month_options = []
+    for month in range(1, 13):
+        label = f"{month_name[month]}, {selected_year}"
+        month_start, month_end = get_month_date_range(label)
+        month_options.append(
+            {"label": label, "start": month_start, "end": month_end}
         )
-    ]
+    unique_months = [option["label"] for option in month_options]
+    selected_month = request.GET.get("month", "ALL")
+    if selected_month not in unique_months:
+        selected_month = "ALL"
+    selected_month_start, selected_month_end = get_month_date_range(selected_month)
+    start_date_value = request.GET.get("start_date", "")
+    end_date_value = request.GET.get("end_date", "")
+    start_date = parse_date(start_date_value) if start_date_value else None
+    end_date = parse_date(end_date_value) if end_date_value else None
+    if start_date_value and start_date is None:
+        return HttpResponseBadRequest("Invalid start date. Use YYYY-MM-DD.")
+    if end_date_value and end_date is None:
+        return HttpResponseBadRequest("Invalid end date. Use YYYY-MM-DD.")
+    if start_date and end_date and end_date < start_date:
+        return HttpResponseBadRequest("End date must be on or after start date.")
+
+    if selected_month != "ALL":
+        default_start_date = selected_month_start
+        default_end_date = selected_month_end
+        calendar_week_start = get_workweek_start(request.user)
+    elif not any(
+        request.GET.get(key) for key in ("year", "start_date", "end_date")
+    ):
+        today = timezone.localdate()
+        last_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
+        default_start_date = last_saturday
+        default_end_date = last_saturday + timedelta(days=6)
+        calendar_week_start = WorkweekPreference.SATURDAY
+    else:
+        default_start_date = start_date
+        default_end_date = end_date
+        calendar_week_start = get_workweek_start(request.user)
+
+    if start_date:
+        default_start_date = start_date
+    if end_date:
+        default_end_date = end_date
+
     shifts = get_schedule_shifts(request.user).filter(date__year=selected_year)
+    swim_practices = user_practices.filter(date__year=selected_year)
 
     return render(
         request,
         "scheduler/schedule_list.html",
         {
             "shifts": shifts,
+            "swim_practices": swim_practices,
+            "practice_form": practice_form,
             "unique_months": unique_months,
+            "month_options": month_options,
             "available_years": sorted(available_years, reverse=True),
             "selected_year": selected_year,
+            "selected_month": selected_month,
+            "selected_month_start": selected_month_start,
+            "selected_month_end": selected_month_end,
+            "selected_start_date": default_start_date,
+            "selected_end_date": default_end_date,
+            "calendar_week_start": calendar_week_start,
             "week_start": get_workweek_start(request.user),
             "current_year": current_year,
             "past_hours_input": request.POST.get("past_hours", ""),
@@ -251,10 +313,7 @@ def schedule_export_pdf_view(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
 
-    all_shifts_query = get_schedule_shifts(request.user)
-    if filters["year"] is not None:
-        all_shifts_query = all_shifts_query.filter(date__year=filters["year"])
-    all_shifts = list(all_shifts_query)
+    all_shifts = get_schedule_entries(request.user, year=filters["year"])
     shifts = filter_schedule_shifts(
         all_shifts,
         month=filters["month"],
@@ -265,13 +324,16 @@ def schedule_export_pdf_view(request):
     )
 
     if filters["view"] == "calendar":
-        range_start = filters["start_date"] or min(
+        month_start, month_end = get_month_date_range(filters["month"])
+        range_start = filters["start_date"] or month_start or min(
             (shift.date for shift in all_shifts), default=None
         )
-        range_end = filters["end_date"] or max(
+        range_end = filters["end_date"] or month_end or max(
             (shift.date for shift in all_shifts), default=None
         )
-        week_start = get_workweek_start(request.user)
+        week_start = (
+            filters["calendar_week_start"] or get_workweek_start(request.user)
+        )
         calendar_weeks = build_calendar_weeks(
             shifts, range_start, range_end, week_start
         )
@@ -324,9 +386,19 @@ def get_schedule_export_filters(request):
         raise ValueError("End date must be on or after start date.")
 
     month = request.GET.get("month", "ALL")
+    if month != "ALL":
+        try:
+            datetime.strptime(month, "%B, %Y")
+        except ValueError:
+            raise ValueError("Invalid month. Use Month, YYYY.") from None
     status = request.GET.get("status", "ALL")
     sort_direction = request.GET.get("sort", "descending")
     view = request.GET.get("view", "table")
+    calendar_week_start = request.GET.get("calendar_week_start", "")
+    if calendar_week_start and calendar_week_start not in dict(
+        WorkweekPreference.WEEK_START_CHOICES
+    ):
+        raise ValueError("Invalid calendar week start.")
     if status not in {"ALL", "SCHEDULED", "OFF"}:
         raise ValueError("Invalid schedule status.")
     if sort_direction not in {"ascending", "descending"}:
@@ -341,6 +413,7 @@ def get_schedule_export_filters(request):
         "status": status,
         "sort_direction": sort_direction,
         "view": view,
+        "calendar_week_start": calendar_week_start or None,
     }
 
 
@@ -366,6 +439,62 @@ def filter_schedule_shifts(
         key=lambda shift: shift.date,
         reverse=sort_direction == "descending",
     )
+
+
+def get_month_date_range(month):
+    if month == "ALL":
+        return None, None
+    month_date = datetime.strptime(month, "%B, %Y").date()
+    month_start = month_date.replace(day=1)
+    if month_start.month == 12:
+        month_end = month_start.replace(day=31)
+    else:
+        next_month = month_start.replace(month=month_start.month + 1)
+        month_end = next_month - timedelta(days=1)
+    return month_start, month_end
+
+
+def get_schedule_entries(user, year=None):
+    shifts = get_schedule_shifts(user)
+    practices = SwimPractice.objects.filter(user=user)
+    if year is not None:
+        shifts = shifts.filter(date__year=year)
+        practices = practices.filter(date__year=year)
+
+    entries = [
+        SimpleNamespace(
+            date=shift.date,
+            is_off=shift.is_off,
+            overall_time=shift.overall_time or "",
+            gross_hours=shift.gross_hours,
+            break_time=shift.break_time or "",
+            break_hours=shift.break_hours,
+            schedule_type="lowes",
+            title="Lowe's",
+            location="",
+            notes="",
+        )
+        for shift in shifts
+    ]
+    entries.extend(
+        SimpleNamespace(
+            date=practice.date,
+            is_off=False,
+            overall_time=(
+                f"{practice.start_time.strftime('%I:%M %p').lstrip('0')} - "
+                f"{practice.end_time.strftime('%I:%M %p').lstrip('0')}"
+            ),
+            gross_hours=None,
+            break_time="",
+            break_hours=None,
+            schedule_type="swim",
+            title=practice.title,
+            location=practice.location,
+            notes=practice.notes,
+        )
+        for practice in practices
+    )
+    return entries
 
 
 def build_calendar_weeks(shifts, range_start, range_end, week_start):
@@ -414,6 +543,46 @@ def redirect_to_schedule_year(year):
     if year == timezone.localdate().year:
         return redirect("schedule_list")
     return redirect(f"{reverse('schedule_list')}?year={year}")
+
+
+def redirect_to_schedule_month(year, month):
+    query = urlencode({"year": year, "month": f"{month_name[month]}, {year}"})
+    return redirect(f"{reverse('schedule_list')}?{query}")
+
+
+@login_required
+@require_POST
+def swim_practice_delete_view(request, practice_id):
+    practice = get_object_or_404(
+        SwimPractice,
+        pk=practice_id,
+        user=request.user,
+    )
+    practice_year = practice.date.year
+    practice_month = practice.date.month
+    practice.delete()
+    messages.success(request, "Swim practice deleted.")
+    return redirect_to_schedule_month(practice_year, practice_month)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def swim_practice_edit_view(request, practice_id):
+    practice = get_object_or_404(
+        SwimPractice,
+        pk=practice_id,
+        user=request.user,
+    )
+    form = SwimPracticeForm(request.POST or None, instance=practice)
+    if request.method == "POST" and form.is_valid():
+        practice = form.save()
+        messages.success(request, "Swim practice updated.")
+        return redirect_to_schedule_month(practice.date.year, practice.date.month)
+    return render(
+        request,
+        "scheduler/swim_practice_form.html",
+        {"form": form, "practice": practice},
+    )
 
 
 def get_schedule_shifts(user):
