@@ -31,6 +31,7 @@ from .views import (
     CALENDAR_PAGE_HEIGHT_INCHES,
     build_calendar_weeks,
     filter_schedule_shifts,
+    get_calendar_date_range,
     get_schedule_export_filters,
     parse_shift_date,
 )
@@ -257,6 +258,21 @@ class CalendarWeeksTests(SimpleTestCase):
                 )
                 self.assertEqual(weeks[0][0]["date"], expected_start)
                 self.assertEqual(weeks[-1][-1]["date"], expected_end)
+
+    def test_calendar_range_end_completes_the_month_page(self):
+        cases = (
+            (WorkweekPreference.SUNDAY, date(2027, 1, 2)),
+            (WorkweekPreference.MONDAY, date(2027, 1, 3)),
+            (WorkweekPreference.SATURDAY, date(2027, 1, 1)),
+        )
+        for week_start, expected_end in cases:
+            with self.subTest(week_start=week_start):
+                _, calendar_end = get_calendar_date_range(
+                    date(2026, 12, 1),
+                    date(2026, 12, 31),
+                    week_start,
+                )
+                self.assertEqual(calendar_end, expected_end)
 
 
 class ScheduleExportFilterTests(SimpleTestCase):
@@ -972,21 +988,20 @@ class ScheduleListOrderingTests(TestCase):
         self.user = User.objects.create_user(username="scheduler", password="test-pass")
         self.client.force_login(self.user)
 
-    def test_schedule_page_defaults_to_last_saturday_through_friday(self):
-        today = timezone.localdate()
-        last_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
-
+    @patch("scheduler.views.timezone.localdate", return_value=date(2026, 12, 10))
+    def test_schedule_page_defaults_to_month_end_and_completes_week(self, localdate):
         response = self.client.get(reverse("schedule_list"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.context["selected_start_date"],
-            last_saturday,
+            date(2026, 12, 5),
         )
         self.assertEqual(
             response.context["selected_end_date"],
-            last_saturday + timedelta(days=6),
+            date(2027, 1, 1),
         )
+        self.assertContains(response, 'value="2027-01-01"')
         self.assertEqual(
             response.context["calendar_week_start"],
             WorkweekPreference.SATURDAY,
@@ -1146,8 +1161,12 @@ class ScheduleListOrderingTests(TestCase):
         self.assertContains(response, "6:00 PM - 7:30 PM")
         self.assertContains(response, "North Pool")
         self.assertEqual(response.context["selected_month"], "December, 2026")
+        self.assertEqual(
+            response.context["selected_end_date"],
+            date(2027, 1, 2),
+        )
         self.assertContains(response, 'data-range-start="2026-12-01"')
-        self.assertContains(response, 'data-range-end="2026-12-31"')
+        self.assertContains(response, 'data-range-end="2027-01-02"')
 
     def test_multiple_practices_can_be_saved_on_one_day(self):
         for start_time, end_time in (("06:00", "07:00"), ("18:00", "19:00")):

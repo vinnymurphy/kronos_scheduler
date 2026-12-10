@@ -236,11 +236,19 @@ def schedule_list_view(request):
         *(year.year for year in user_shifts.dates("date", "year", order="DESC")),
         *(year.year for year in user_practices.dates("date", "year", order="DESC")),
     }
+    calendar_week_start = get_workweek_start(request.user)
     month_options = []
     for month in range(1, 13):
         label = f"{month_name[month]}, {selected_year}"
         month_start, month_end = get_month_date_range(label)
-        month_options.append({"label": label, "start": month_start, "end": month_end})
+        _, calendar_month_end = get_calendar_date_range(
+            month_start,
+            month_end,
+            calendar_week_start,
+        )
+        month_options.append(
+            {"label": label, "start": month_start, "end": calendar_month_end}
+        )
     unique_months = [option["label"] for option in month_options]
     selected_month = request.GET.get("month", "ALL")
     if selected_month not in unique_months:
@@ -259,13 +267,23 @@ def schedule_list_view(request):
 
     if selected_month != "ALL":
         default_start_date = selected_month_start
-        default_end_date = selected_month_end
-        calendar_week_start = get_workweek_start(request.user)
+        _, default_end_date = get_calendar_date_range(
+            selected_month_start,
+            selected_month_end,
+            calendar_week_start,
+        )
     elif not any(request.GET.get(key) for key in ("year", "start_date", "end_date")):
         today = timezone.localdate()
         last_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
         default_start_date = last_saturday
-        default_end_date = last_saturday + timedelta(days=6)
+        _, month_end = get_month_date_range(
+            f"{month_name[last_saturday.month]}, {last_saturday.year}"
+        )
+        _, default_end_date = get_calendar_date_range(
+            last_saturday,
+            month_end,
+            WorkweekPreference.SATURDAY,
+        )
         calendar_week_start = WorkweekPreference.SATURDAY
     else:
         default_start_date = start_date
@@ -513,12 +531,10 @@ def build_calendar_weeks(shifts, range_start, range_end, week_start):
     for shift in shifts:
         shifts_by_date.setdefault(shift.date, []).append(shift)
 
-    first_weekday = WEEK_START_WEEKDAY[week_start]
-    calendar_start = range_start - timedelta(
-        days=(range_start.weekday() - first_weekday) % 7
-    )
-    calendar_end = range_end + timedelta(
-        days=(first_weekday - 1 - range_end.weekday()) % 7
+    calendar_start, calendar_end = get_calendar_date_range(
+        range_start,
+        range_end,
+        week_start,
     )
     weeks = []
     current_day = calendar_start
@@ -536,6 +552,17 @@ def build_calendar_weeks(shifts, range_start, range_end, week_start):
             current_day += timedelta(days=1)
         weeks.append(week)
     return weeks
+
+
+def get_calendar_date_range(range_start, range_end, week_start):
+    first_weekday = WEEK_START_WEEKDAY[week_start]
+    calendar_start = range_start - timedelta(
+        days=(range_start.weekday() - first_weekday) % 7
+    )
+    calendar_end = range_end + timedelta(
+        days=(first_weekday - 1 - range_end.weekday()) % 7
+    )
+    return calendar_start, calendar_end
 
 
 def get_workweek_start(user):
