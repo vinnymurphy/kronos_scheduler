@@ -4,23 +4,29 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.contrib import admin
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
+from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from weasyprint import HTML as WeasyPrintHTML
 
 from .forms import MAX_JSON_UPLOAD_SIZE
 from .models import (
     ScheduleImport,
     Shift,
     ShiftEntry,
+    ShiftSegment,
     SwimPractice,
     WorkweekPreference,
 )
 from .parsers import parse_past_hours
 from .views import (
+    CALENDAR_HEADER_HEIGHT_INCHES,
+    CALENDAR_PAGE_HEIGHT_INCHES,
     build_calendar_weeks,
     filter_schedule_shifts,
     get_schedule_export_filters,
@@ -34,6 +40,21 @@ PAST_HOURS_SAMPLE = (
     "11/4 9:53 - 3:02 pm and 3:29-4:59 pm\n"
     "11/5 5:54-9:43pm"
 )
+
+
+class AdminRegistrationTests(SimpleTestCase):
+    def test_scheduler_models_are_registered_with_admin(self):
+        models = (
+            ScheduleImport,
+            Shift,
+            ShiftEntry,
+            ShiftSegment,
+            SwimPractice,
+            WorkweekPreference,
+        )
+        for model in models:
+            with self.subTest(model=model.__name__):
+                self.assertIn(model, admin.site._registry)
 
 
 class ShiftDateParsingTests(SimpleTestCase):
@@ -1332,3 +1353,57 @@ class ScheduleListOrderingTests(TestCase):
         self.assertIn("6", html)
         self.assertNotIn("Off / None", html)
         self.assertNotIn("0.00 hrs", html)
+
+    def test_calendar_pdf_fits_calendar_table_on_one_page(self):
+        ranges = (
+            (date(2026, 11, 1), date(2026, 11, 30)),
+            (date(2026, 1, 1), date(2026, 12, 31)),
+        )
+        for range_start, range_end in ranges:
+            with self.subTest(range_start=range_start, range_end=range_end):
+                calendar_entries = [
+                    SimpleNamespace(
+                        date=range_start + timedelta(days=2),
+                        schedule_type="swim",
+                        title="Practice " * 20,
+                        overall_time="6:00 PM - 7:00 PM",
+                        location="North Pool",
+                        notes="Practice details " * 40,
+                    )
+                ]
+                calendar_weeks = build_calendar_weeks(
+                    calendar_entries,
+                    range_start,
+                    range_end,
+                    WorkweekPreference.SUNDAY,
+                )
+                row_height = (
+                    CALENDAR_PAGE_HEIGHT_INCHES - CALENDAR_HEADER_HEIGHT_INCHES
+                ) / len(calendar_weeks)
+                html = render_to_string(
+                    "scheduler/schedule_export_calendar_pdf.html",
+                    {
+                        "calendar_weeks": calendar_weeks,
+                        "calendar_weekdays": [
+                            "Sunday",
+                            "Monday",
+                            "Tuesday",
+                            "Wednesday",
+                            "Thursday",
+                            "Friday",
+                            "Saturday",
+                        ],
+                        "calendar_row_height": row_height,
+                        "calendar_content_height": row_height - 0.06,
+                        "calendar_font_size": min(
+                            8, max(3, row_height * 72 * 0.45)
+                        ),
+                    },
+                )
+
+                pages = WeasyPrintHTML(string=html).render().pages
+
+                self.assertEqual(len(pages), 1)
+                self.assertEqual(html.count("<table>"), 1)
+                self.assertNotIn("<h1", html)
+                self.assertNotIn("<nav", html)

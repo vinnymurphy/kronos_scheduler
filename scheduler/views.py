@@ -34,6 +34,8 @@ WEEK_START_WEEKDAY = {
     WorkweekPreference.MONDAY: 0,
     WorkweekPreference.SATURDAY: 5,
 }
+CALENDAR_PAGE_HEIGHT_INCHES = 7.8
+CALENDAR_HEADER_HEIGHT_INCHES = 0.25
 
 
 @login_required
@@ -337,10 +339,16 @@ def schedule_export_pdf_view(request):
         calendar_weeks = build_calendar_weeks(
             shifts, range_start, range_end, week_start
         )
+        calendar_row_height = (
+            CALENDAR_PAGE_HEIGHT_INCHES - CALENDAR_HEADER_HEIGHT_INCHES
+        ) / max(len(calendar_weeks), 1)
         template_name = "scheduler/schedule_export_calendar_pdf.html"
         first_weekday = WEEK_START_WEEKDAY[week_start]
         context = {
             "calendar_weeks": calendar_weeks,
+            "calendar_row_height": calendar_row_height,
+            "calendar_content_height": max(calendar_row_height - 0.06, 0.02),
+            "calendar_font_size": min(8, max(3, calendar_row_height * 72 * 0.45)),
             "calendar_weekdays": [
                 day_name[(first_weekday + offset) % 7] for offset in range(7)
             ],
