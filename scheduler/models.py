@@ -19,6 +19,17 @@ class ScheduleImport(models.Model):
 
     class Meta:
         ordering = ("-created_at",)
+        constraints = (
+            models.CheckConstraint(
+                condition=models.Q(raw_text__regex=r".*\S.*"),
+                name="schedule_import_raw_text_not_blank",
+            ),
+        )
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.raw_text, str) or not self.raw_text.strip():
+            raise ValidationError({"raw_text": "Raw schedule text cannot be empty."})
 
     def __str__(self):
         return f"Import by {self.uploaded_by} on {self.created_at:%Y-%m-%d %H:%M}"
@@ -32,7 +43,7 @@ class Shift(models.Model):
         on_delete=models.CASCADE,
         related_name="shifts",
     )
-    date = models.DateField()
+    date = models.DateField(db_index=True)
     day_of_week = models.CharField(max_length=20, blank=True, default="")
     total_hours = models.DecimalField(
         max_digits=6,
@@ -65,15 +76,18 @@ class Shift(models.Model):
 class ShiftSegment(models.Model):
     """A single work or break block inside a shift."""
 
-    SEGMENT_TYPES = (
-        ("work", "Work"),
-        ("break", "Break"),
-    )
+    class SegmentType(models.TextChoices):
+        WORK = "work", "Work"
+        BREAK = "break", "Break"
 
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="segments")
-    segment_type = models.CharField(max_length=10, choices=SEGMENT_TYPES)
+    segment_type = models.CharField(
+        max_length=10,
+        choices=SegmentType,
+    )
     start_time = models.TimeField()
     end_time = models.TimeField()
+    crosses_midnight = models.BooleanField(default=False)
     hours = models.DecimalField(
         max_digits=6,
         decimal_places=2,
@@ -83,16 +97,47 @@ class ShiftSegment(models.Model):
     class Meta:
         constraints = (
             models.CheckConstraint(
-                condition=models.Q(start_time__lt=models.F("end_time")),
-                name="shift_segment_start_before_end",
+                condition=(
+                    models.Q(
+                        crosses_midnight=False,
+                        start_time__lt=models.F("end_time"),
+                    )
+                    | models.Q(
+                        crosses_midnight=True,
+                        start_time__gt=models.F("end_time"),
+                    )
+                ),
+                name="shift_segment_valid_time_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(hours__gte=Decimal("0.00")),
+                name="shift_segment_hours_non_negative",
             ),
         )
 
     def clean(self):
         super().clean()
-        if self.start_time and self.end_time and self.start_time >= self.end_time:
-            raise ValidationError("End time must be later than start time.")
-        if self.hours < Decimal("0.00"):
+        if self.start_time and self.end_time:
+            if self.crosses_midnight:
+                if self.start_time <= self.end_time:
+                    raise ValidationError(
+                        {
+                            "end_time": (
+                                "End time must be earlier than start time when "
+                                "the segment crosses midnight."
+                            )
+                        }
+                    )
+            elif self.start_time >= self.end_time:
+                raise ValidationError(
+                    {
+                        "end_time": (
+                            "End time must be later than start time, or mark "
+                            "the segment as crossing midnight."
+                        )
+                    }
+                )
+        if self.hours is not None and self.hours < Decimal("0.00"):
             raise ValidationError({"hours": "Segment hours cannot be negative."})
 
     def __str__(self):
@@ -117,7 +162,7 @@ class ShiftEntry(models.Model):
     )
 
     # Canonical field
-    date = models.DateField()
+    date = models.DateField(db_index=True)
 
     # Structured data
     is_off = models.BooleanField(default=False)
@@ -201,7 +246,7 @@ class SwimPractice(models.Model):
         on_delete=models.CASCADE,
         related_name="swim_practices",
     )
-    date = models.DateField()
+    date = models.DateField(db_index=True)
     title = models.CharField(max_length=100, default="Swim practice")
     start_time = models.TimeField()
     end_time = models.TimeField()
@@ -210,6 +255,12 @@ class SwimPractice(models.Model):
 
     class Meta:
         ordering = ("date", "start_time")
+        constraints = (
+            models.CheckConstraint(
+                condition=models.Q(start_time__lt=models.F("end_time")),
+                name="swim_practice_start_before_end",
+            ),
+        )
 
     def clean(self):
         super().clean()
@@ -223,14 +274,15 @@ class SwimPractice(models.Model):
 
 
 class WorkweekPreference(models.Model):
-    SUNDAY = "sunday"
-    MONDAY = "monday"
-    SATURDAY = "saturday"
-    WEEK_START_CHOICES = (
-        (SUNDAY, "Sunday"),
-        (MONDAY, "Monday"),
-        (SATURDAY, "Saturday"),
-    )
+    class WeekStart(models.TextChoices):
+        SUNDAY = "sunday", "Sunday"
+        MONDAY = "monday", "Monday"
+        SATURDAY = "saturday", "Saturday"
+
+    SUNDAY = WeekStart.SUNDAY
+    MONDAY = WeekStart.MONDAY
+    SATURDAY = WeekStart.SATURDAY
+    WEEK_START_CHOICES = WeekStart.choices
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,

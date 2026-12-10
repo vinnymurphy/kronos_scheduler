@@ -296,10 +296,12 @@ def _format_past_hours_time(hour: int, minute: int, period: str) -> str:
     return f"{hour}:{minute:02d} {period}"
 
 
+def decimal_hours(value) -> Decimal:
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def minutes_as_hours(minutes: int) -> Decimal:
-    return (Decimal(minutes) / Decimal(60)).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
+    return decimal_hours(Decimal(minutes) / Decimal(60))
 
 
 def _previous_month_label(month_label: str) -> str:

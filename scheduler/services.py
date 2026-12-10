@@ -6,7 +6,7 @@ from itertools import pairwise
 from django.db import transaction
 
 from .models import ScheduleImport, Shift, ShiftEntry, ShiftSegment
-from .parsers import minutes_as_hours
+from .parsers import decimal_hours, minutes_as_hours
 
 
 def save_shift_entry(user, shift_date, *, is_off=False, **defaults):
@@ -82,7 +82,12 @@ def parse_time_str(time_str: str) -> time:
     return datetime.strptime(time_str.strip(), "%I:%M %p").time()
 
 
-@transaction.atomic
+def format_time(time_obj: time) -> str:
+    hour = time_obj.hour % 12 or 12
+    period = "AM" if time_obj.hour < 12 else "PM"
+    return f"{hour}:{time_obj.minute:02d} {period}"
+
+
 def import_schedule_json(user, json_data_or_string, *, raw_text=None):
     """Ingests Kronos schedule data (either as a dict or JSON string),
 
@@ -91,85 +96,132 @@ def import_schedule_json(user, json_data_or_string, *, raw_text=None):
     """
     if isinstance(json_data_or_string, str):
         data = json.loads(json_data_or_string)
-        raw_text_storage = raw_text or json_data_or_string
+        raw_text_storage = json_data_or_string if raw_text is None else raw_text
     else:
         data = json_data_or_string
-        raw_text_storage = raw_text or json.dumps(data, indent=2)
+        raw_text_storage = json.dumps(data, indent=2) if raw_text is None else raw_text
+
+    if not isinstance(data, dict):
+        raise TypeError("Schedule data must be a JSON object.")
 
     schedule_period = data.get("schedule_period", "")
+    if not isinstance(schedule_period, str):
+        raise TypeError("Schedule period must be a string.")
 
-    # 1. Create the immutable import audit log
-    import_record = ScheduleImport.objects.create(
+    import_record = ScheduleImport(
         uploaded_by=user,
         raw_text=raw_text_storage,
         schedule_period=schedule_period,
     )
+    import_record.clean()
 
     shifts_list = data.get("shifts", [])
-    incoming_dates = []
+    if not isinstance(shifts_list, list):
+        raise TypeError("Schedule shifts must be a list.")
 
-    # Validate and extract dates first
+    prepared_shifts = []
     for shift_item in shifts_list:
-        date_obj = datetime.strptime(shift_item["date"], "%Y-%m-%d").date()
-        incoming_dates.append(date_obj)
+        if not isinstance(shift_item, dict):
+            raise TypeError("Each shift must be a JSON object.")
 
-    # 2. Version Control: Deactivate any existing active shifts for
-    # these dates
-    # This ensures your active calendar view only shows the latest
-    # updated schedule while past uploads remain saved in
-    # ScheduleImport for audit history.
-    Shift.objects.filter(
-        schedule_import__uploaded_by=user,
-        date__in=incoming_dates,
-        is_active=True,
-    ).update(is_active=False)
-
-    # 3. Create the new active shifts and child segments
-    for shift_item in shifts_list:
         shift_date = datetime.strptime(shift_item["date"], "%Y-%m-%d").date()
+        segments = shift_item["segments"]
+        if not isinstance(segments, list):
+            raise TypeError("Shift segments must be a list.")
 
-        shift = Shift.objects.create(
-            schedule_import=import_record,
-            date=shift_date,
-            day_of_week=shift_item["day_of_week"],
-            total_hours=Decimal(str(shift_item["total_hours"])),
-            is_active=True,
+        prepared_segments = []
+        for segment in segments:
+            if not isinstance(segment, dict):
+                raise TypeError("Each segment must be a JSON object.")
+            try:
+                segment_type = ShiftSegment.SegmentType(segment["type"])
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError("Invalid shift segment type.") from error
+
+            try:
+                start_time = parse_time_str(segment["start"])
+                end_time = parse_time_str(segment["end"])
+            except (AttributeError, KeyError, ValueError) as error:
+                raise ValueError("Invalid shift segment time.") from error
+
+            prepared_segment = ShiftSegment(
+                segment_type=segment_type,
+                start_time=start_time,
+                end_time=end_time,
+                crosses_midnight=start_time > end_time,
+                hours=decimal_hours(segment["hours"]),
+            )
+            prepared_segment.clean()
+            prepared_segments.append(prepared_segment)
+
+        prepared_shifts.append(
+            {
+                "date": shift_date,
+                "day_of_week": shift_item["day_of_week"],
+                "total_hours": decimal_hours(shift_item["total_hours"]),
+                "segments": prepared_segments,
+            }
         )
 
-        for seg in shift_item["segments"]:
-            ShiftSegment.objects.create(
-                shift=shift,
-                segment_type=seg["type"],
-                start_time=parse_time_str(seg["start"]),
-                end_time=parse_time_str(seg["end"]),
-                hours=Decimal(str(seg["hours"])),
+    with transaction.atomic():
+        import_record.save()
+        incoming_dates = [shift["date"] for shift in prepared_shifts]
+        Shift.objects.filter(
+            schedule_import__uploaded_by=user,
+            date__in=incoming_dates,
+            is_active=True,
+        ).update(is_active=False)
+
+        for shift_data in prepared_shifts:
+            shift = Shift.objects.create(
+                schedule_import=import_record,
+                date=shift_data["date"],
+                day_of_week=shift_data["day_of_week"],
+                total_hours=shift_data["total_hours"],
+                is_active=True,
             )
 
-        segments = shift_item["segments"]
-        breaks = [segment for segment in segments if segment["type"] == "break"]
-        break_hours = sum(
-            (Decimal(str(segment["hours"])) for segment in breaks),
-            Decimal("0.00"),
-        )
-        overall_time = (
-            f"{segments[0]['start']} - {segments[-1]['end']}" if segments else ""
-        )
-        break_time = f"{breaks[0]['start']} - {breaks[0]['end']}" if breaks else ""
-        segment_summaries = [
-            f"{segment['start']} - {segment['end']} "
-            f"[{Decimal(str(segment['hours'])):.2f}]"
-            for segment in segments
-        ]
-        save_shift_entry(
-            user,
-            shift_date,
-            is_off=not segments,
-            gross_hours=Decimal(str(shift_item["total_hours"])),
-            break_hours=break_hours,
-            worked_minutes=None,
-            overall_time=overall_time,
-            break_time=break_time,
-            segments=segment_summaries,
-        )
+            for segment in shift_data["segments"]:
+                segment.shift = shift
+                segment.save()
+
+            segments = shift_data["segments"]
+            breaks = [
+                segment
+                for segment in segments
+                if segment.segment_type == ShiftSegment.SegmentType.BREAK
+            ]
+            break_hours = sum(
+                (segment.hours for segment in breaks),
+                Decimal("0.00"),
+            )
+            overall_time = (
+                f"{format_time(segments[0].start_time)} - "
+                f"{format_time(segments[-1].end_time)}"
+                if segments
+                else ""
+            )
+            break_time = (
+                f"{format_time(breaks[0].start_time)} - "
+                f"{format_time(breaks[0].end_time)}"
+                if breaks
+                else ""
+            )
+            segment_summaries = [
+                f"{format_time(segment.start_time)} - "
+                f"{format_time(segment.end_time)} [{segment.hours:.2f}]"
+                for segment in segments
+            ]
+            save_shift_entry(
+                user,
+                shift_data["date"],
+                is_off=not segments,
+                gross_hours=shift_data["total_hours"],
+                break_hours=break_hours,
+                worked_minutes=None,
+                overall_time=overall_time,
+                break_time=break_time,
+                segments=segment_summaries,
+            )
 
     return import_record

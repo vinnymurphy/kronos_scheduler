@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DatabaseError
+from django.db import DatabaseError, IntegrityError, transaction
 from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
@@ -24,6 +25,7 @@ from .models import (
     WorkweekPreference,
 )
 from .parsers import parse_past_hours
+from .services import import_schedule_json
 from .views import (
     CALENDAR_HEADER_HEIGHT_INCHES,
     CALENDAR_PAGE_HEIGHT_INCHES,
@@ -55,6 +57,155 @@ class AdminRegistrationTests(SimpleTestCase):
         for model in models:
             with self.subTest(model=model.__name__):
                 self.assertIn(model, admin.site._registry)
+
+
+class ModelValidationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="model-validator")
+
+    def test_shift_segment_clean_accepts_explicit_overnight_range(self):
+        segment = ShiftSegment(
+            segment_type=ShiftSegment.SegmentType.WORK,
+            start_time="22:00",
+            end_time="02:00",
+            crosses_midnight=True,
+            hours=Decimal("4.00"),
+        )
+
+        segment.clean()
+
+        self.assertTrue(segment.crosses_midnight)
+
+    def test_shift_segment_clean_rejects_mismatched_time_range(self):
+        cases = (
+            (
+                ShiftSegment(
+                    segment_type=ShiftSegment.SegmentType.WORK,
+                    start_time="22:00",
+                    end_time="02:00",
+                    crosses_midnight=False,
+                    hours=Decimal("4.00"),
+                ),
+                "End time must be later",
+            ),
+            (
+                ShiftSegment(
+                    segment_type=ShiftSegment.SegmentType.WORK,
+                    start_time="22:00",
+                    end_time="22:00",
+                    crosses_midnight=True,
+                    hours=Decimal("0.00"),
+                ),
+                "End time must be earlier",
+            ),
+        )
+        for segment, message in cases:
+            with (
+                self.subTest(message=message),
+                self.assertRaisesMessage(ValidationError, message),
+            ):
+                segment.clean()
+
+    def test_shift_segment_database_constraint_matches_clean_validation(self):
+        shift = Shift.objects.create(
+            schedule_import=ScheduleImport.objects.create(
+                uploaded_by=self.user,
+                raw_text="Schedule",
+            ),
+            date="2026-11-01",
+        )
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            ShiftSegment.objects.create(
+                shift=shift,
+                segment_type=ShiftSegment.SegmentType.WORK,
+                start_time="22:00",
+                end_time="02:00",
+                crosses_midnight=False,
+                hours=Decimal("4.00"),
+            )
+
+    def test_schedule_import_clean_rejects_blank_raw_text(self):
+        import_record = ScheduleImport(
+            uploaded_by=self.user,
+            raw_text=" \n ",
+        )
+
+        with self.assertRaisesMessage(
+            ValidationError, "Raw schedule text cannot be empty."
+        ):
+            import_record.clean()
+
+    def test_date_fields_are_indexed_and_choices_are_text_choices(self):
+        self.assertTrue(Shift._meta.get_field("date").db_index)
+        self.assertTrue(ShiftEntry._meta.get_field("date").db_index)
+        self.assertTrue(SwimPractice._meta.get_field("date").db_index)
+        self.assertEqual(ShiftSegment.SegmentType.WORK, "work")
+        self.assertEqual(WorkweekPreference.WeekStart.MONDAY, "monday")
+
+
+class ScheduleImportServiceTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="import-validator")
+
+    def test_import_marks_overnight_segments_explicitly(self):
+        import_record = import_schedule_json(
+            self.user,
+            {
+                "schedule_period": "November, 2026",
+                "shifts": [
+                    {
+                        "date": "2026-11-01",
+                        "day_of_week": "Sunday",
+                        "total_hours": "4.00",
+                        "segments": [
+                            {
+                                "type": "work",
+                                "start": "10:00 PM",
+                                "end": "2:00 AM",
+                                "hours": "4.00",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+        segment = import_record.shifts.get().segments.get()
+        self.assertTrue(segment.crosses_midnight)
+
+    def test_import_rejects_blank_raw_text_before_creating_records(self):
+        with self.assertRaisesMessage(
+            ValidationError, "Raw schedule text cannot be empty."
+        ):
+            import_schedule_json(
+                self.user,
+                {"schedule_period": "November, 2026", "shifts": []},
+                raw_text=" ",
+            )
+
+        self.assertFalse(ScheduleImport.objects.exists())
+
+    @patch("scheduler.services.save_shift_entry", side_effect=DatabaseError("failed"))
+    def test_import_rolls_back_all_database_writes(self, save_entry):
+        with self.assertRaisesMessage(DatabaseError, "failed"):
+            import_schedule_json(
+                self.user,
+                {
+                    "schedule_period": "November, 2026",
+                    "shifts": [
+                        {
+                            "date": "2026-11-01",
+                            "day_of_week": "Sunday",
+                            "total_hours": "4.00",
+                            "segments": [],
+                        }
+                    ],
+                },
+            )
+
+        self.assertFalse(ScheduleImport.objects.exists())
+        self.assertFalse(Shift.objects.exists())
+        save_entry.assert_called_once()
 
 
 class ShiftDateParsingTests(SimpleTestCase):
