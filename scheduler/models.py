@@ -226,7 +226,9 @@ class SwimPractice(models.Model):
     def clean(self):
         super().clean()
         if self.start_time and self.end_time and self.start_time >= self.end_time:
-            raise ValidationError({"end_time": "End time must be later than start time."})
+            raise ValidationError(
+                {"end_time": "End time must be later than start time."}
+            )
 
     def save(self, *args, **kwargs):
         self.full_clean()

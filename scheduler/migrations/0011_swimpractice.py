@@ -6,13 +6,12 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
-    dependencies = [
+    dependencies = (
         ("scheduler", "0010_add_saturday_workweek_start"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-    ]
+    )
 
-    operations = [
+    operations = (
         migrations.CreateModel(
             name="SwimPractice",
             fields=[
@@ -44,4 +43,4 @@ class Migration(migrations.Migration):
                 "ordering": ("date", "start_time"),
             },
         ),
-    ]
+    )

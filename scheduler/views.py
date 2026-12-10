@@ -186,7 +186,9 @@ def schedule_list_view(request):
                 practice.user = request.user
                 practice.save()
                 messages.success(request, "Swim practice saved.")
-                return redirect_to_schedule_month(practice.date.year, practice.date.month)
+                return redirect_to_schedule_month(
+                    practice.date.year, practice.date.month
+                )
         elif request.POST.get("action") == "save_workweek_start":
             week_start = request.POST.get("week_start")
             valid_starts = dict(WorkweekPreference.WEEK_START_CHOICES)
@@ -238,9 +240,7 @@ def schedule_list_view(request):
     for month in range(1, 13):
         label = f"{month_name[month]}, {selected_year}"
         month_start, month_end = get_month_date_range(label)
-        month_options.append(
-            {"label": label, "start": month_start, "end": month_end}
-        )
+        month_options.append({"label": label, "start": month_start, "end": month_end})
     unique_months = [option["label"] for option in month_options]
     selected_month = request.GET.get("month", "ALL")
     if selected_month not in unique_months:
@@ -261,9 +261,7 @@ def schedule_list_view(request):
         default_start_date = selected_month_start
         default_end_date = selected_month_end
         calendar_week_start = get_workweek_start(request.user)
-    elif not any(
-        request.GET.get(key) for key in ("year", "start_date", "end_date")
-    ):
+    elif not any(request.GET.get(key) for key in ("year", "start_date", "end_date")):
         today = timezone.localdate()
         last_saturday = today - timedelta(days=(today.weekday() - 5) % 7)
         default_start_date = last_saturday
@@ -327,15 +325,17 @@ def schedule_export_pdf_view(request):
 
     if filters["view"] == "calendar":
         month_start, month_end = get_month_date_range(filters["month"])
-        range_start = filters["start_date"] or month_start or min(
-            (shift.date for shift in all_shifts), default=None
+        range_start = (
+            filters["start_date"]
+            or month_start
+            or min((shift.date for shift in all_shifts), default=None)
         )
-        range_end = filters["end_date"] or month_end or max(
-            (shift.date for shift in all_shifts), default=None
+        range_end = (
+            filters["end_date"]
+            or month_end
+            or max((shift.date for shift in all_shifts), default=None)
         )
-        week_start = (
-            filters["calendar_week_start"] or get_workweek_start(request.user)
-        )
+        week_start = filters["calendar_week_start"] or get_workweek_start(request.user)
         calendar_weeks = build_calendar_weeks(
             shifts, range_start, range_end, week_start
         )

@@ -2,14 +2,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from django.core.exceptions import ValidationError
-from django.forms import (
-    CharField,
-    FileField,
-    Form,
-    ModelForm,
-    Textarea,
-    TimeInput,
-)
+from django.forms import CharField, FileField, Form, ModelForm, Textarea, TimeInput
 from django.forms.widgets import DateInput, FileInput
 
 from .models import SwimPractice

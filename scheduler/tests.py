@@ -1395,9 +1395,7 @@ class ScheduleListOrderingTests(TestCase):
                         ],
                         "calendar_row_height": row_height,
                         "calendar_content_height": row_height - 0.06,
-                        "calendar_font_size": min(
-                            8, max(3, row_height * 72 * 0.45)
-                        ),
+                        "calendar_font_size": min(8, max(3, row_height * 72 * 0.45)),
                     },
                 )
 
