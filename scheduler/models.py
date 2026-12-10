@@ -58,10 +58,6 @@ class Shift(models.Model):
         if not self.day_of_week and self.date:
             self.day_of_week = self.date.strftime("%A")
 
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
     def __str__(self):
         return f"{self.date} ({self.total_hours} hrs)"
 
@@ -98,10 +94,6 @@ class ShiftSegment(models.Model):
             raise ValidationError("End time must be later than start time.")
         if self.hours < Decimal("0.00"):
             raise ValidationError({"hours": "Segment hours cannot be negative."})
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.segment_type.capitalize()}: {self.start_time} - {self.end_time}"
@@ -178,10 +170,6 @@ class ShiftEntry(models.Model):
         if self.break_hours < Decimal("0.00"):
             raise ValidationError({"break_hours": "Break hours cannot be negative."})
 
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
     @property
     def month(self):
         return self.date.strftime("%B, %Y") if self.date else ""
@@ -229,10 +217,6 @@ class SwimPractice(models.Model):
             raise ValidationError(
                 {"end_time": "End time must be later than start time."}
             )
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.title} on {self.date}"
