@@ -241,6 +241,10 @@ class ShiftEntry(models.Model):
 
 
 class SwimPractice(models.Model):
+    class PracticeType(models.TextChoices):
+        SWIM = "swim", "Swim"
+        DRYLAND = "dryland", "Dryland"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -248,6 +252,11 @@ class SwimPractice(models.Model):
     )
     date = models.DateField(db_index=True)
     title = models.CharField(max_length=100, default="Swim practice")
+    practice_type = models.CharField(
+        max_length=10,
+        choices=PracticeType,
+        default=PracticeType.SWIM,
+    )
     start_time = models.TimeField()
     end_time = models.TimeField()
     location = models.CharField(max_length=200, blank=True)
@@ -259,6 +268,46 @@ class SwimPractice(models.Model):
             models.CheckConstraint(
                 condition=models.Q(start_time__lt=models.F("end_time")),
                 name="swim_practice_start_before_end",
+            ),
+        )
+
+    def clean(self):
+        super().clean()
+        if self.start_time and self.end_time and self.start_time >= self.end_time:
+            raise ValidationError(
+                {"end_time": "End time must be later than start time."}
+            )
+
+    @property
+    def practice_type_label(self):
+        for value, label in self.PracticeType.choices:
+            if value == self.practice_type:
+                return label
+        return self.practice_type
+
+    def __str__(self):
+        return f"{self.title} on {self.date}"
+
+
+class SwimMeet(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="swim_meets",
+    )
+    date = models.DateField(db_index=True)
+    title = models.CharField(max_length=100, default="Swim meet")
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    location = models.CharField(max_length=200, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ("date", "start_time")
+        constraints = (
+            models.CheckConstraint(
+                condition=models.Q(start_time__lt=models.F("end_time")),
+                name="swim_meet_start_before_end",
             ),
         )
 

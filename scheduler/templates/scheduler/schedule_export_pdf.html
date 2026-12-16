@@ -52,17 +52,17 @@
                     <tr>
                         <td>{{ shift.date|date:"l, F j, Y" }}</td>
                         <td>
-                            {% if shift.schedule_type == "swim" %}
-                                Swim team — {{ shift.title }}
+                            {% if shift.schedule_type == "swim" or shift.schedule_type == "meet" %}
+                                {{ shift.event_label|default:"Swim" }}: {{ shift.title }}
                                 <br>
                                 {{ shift.overall_time }}
                             {% else %}
                                 Lowe's — {{ shift.overall_time|default:"-" }}
                             {% endif %}
                         </td>
-                        <td>{% if shift.schedule_type == "swim" %}-{% else %}{{ shift.gross_hours }} hrs{% endif %}</td>
+                        <td>{% if shift.schedule_type == "swim" or shift.schedule_type == "meet" %}-{% else %}{{ shift.gross_hours }} hrs{% endif %}</td>
                         <td>
-                            {% if shift.schedule_type == "swim" %}
+                            {% if shift.schedule_type == "swim" or shift.schedule_type == "meet" %}
                                 {{ shift.location }}{% if shift.notes %}<br>{{ shift.notes }}{% endif %}
                             {% elif shift.break_time %}
                                 {{ shift.break_time }} ({{ shift.break_hours }} hrs)
@@ -70,7 +70,7 @@
                                 -
                             {% endif %}
                         </td>
-                        <td>{% if shift.schedule_type == "swim" %}Practice{% elif shift.is_off %}Off / None{% else %}Scheduled{% endif %}</td>
+                        <td>{% if shift.schedule_type == "swim" %}{{ shift.event_label|default:"Swim" }} practice{% elif shift.schedule_type == "meet" %}Meet{% elif shift.is_off %}Off / None{% else %}Scheduled{% endif %}</td>
                     </tr>
                 {% empty %}
                     <tr>

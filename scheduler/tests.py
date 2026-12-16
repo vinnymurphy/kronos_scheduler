@@ -21,6 +21,7 @@ from .models import (
     Shift,
     ShiftEntry,
     ShiftSegment,
+    SwimMeet,
     SwimPractice,
     WorkweekPreference,
 )
@@ -52,6 +53,7 @@ class AdminRegistrationTests(SimpleTestCase):
             Shift,
             ShiftEntry,
             ShiftSegment,
+            SwimMeet,
             SwimPractice,
             WorkweekPreference,
         )
@@ -140,6 +142,10 @@ class ModelValidationTests(TestCase):
         self.assertTrue(Shift._meta.get_field("date").db_index)
         self.assertTrue(ShiftEntry._meta.get_field("date").db_index)
         self.assertTrue(SwimPractice._meta.get_field("date").db_index)
+        self.assertEqual(
+            SwimPractice.PracticeType.choices,
+            [("swim", "Swim"), ("dryland", "Dryland")],
+        )
         self.assertEqual(ShiftSegment.SegmentType.WORK, "work")
         self.assertEqual(WorkweekPreference.WeekStart.MONDAY, "monday")
 
@@ -1186,6 +1192,117 @@ class ScheduleListOrderingTests(TestCase):
             SwimPractice.objects.filter(user=self.user, date="2026-12-03").count(),
             2,
         )
+
+    def test_dryland_practice_and_meet_are_saved_and_exported(self):
+        practice_response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "save_swim_practice",
+                "date": "2026-12-03",
+                "title": "Dryland conditioning",
+                "practice_type": SwimPractice.PracticeType.DRYLAND,
+                "start_time": "16:00",
+                "end_time": "17:00",
+            },
+        )
+        meet_response = self.client.post(
+            reverse("schedule_list"),
+            {
+                "action": "save_swim_meet",
+                "date": "2026-12-05",
+                "title": "Winter Invitational",
+                "start_time": "08:00",
+                "end_time": "12:00",
+                "location": "North Pool",
+                "notes": "Warm-up at 7:30",
+            },
+        )
+
+        self.assertEqual(practice_response.status_code, 302)
+        self.assertEqual(meet_response.status_code, 302)
+        practice = SwimPractice.objects.get(user=self.user)
+        meet = SwimMeet.objects.get(user=self.user)
+        self.assertEqual(practice.practice_type, SwimPractice.PracticeType.DRYLAND)
+        self.assertEqual(meet.title, "Winter Invitational")
+
+        response = self.client.get(
+            reverse("schedule_list"),
+            {"year": 2026, "month": "December, 2026"},
+        )
+        self.assertContains(response, "Dryland practice")
+        self.assertContains(response, "Winter Invitational")
+        self.assertContains(response, 'data-entry-type="meet"')
+
+        with (
+            patch("scheduler.views.HTML") as pdf_renderer,
+            patch(
+                "scheduler.views.render_to_string",
+                return_value="<table></table>",
+            ) as render_template,
+        ):
+            pdf_renderer.return_value.write_pdf.return_value = b"%PDF test"
+            export_response = self.client.get(
+                reverse("schedule_export_pdf"),
+                {"year": 2026, "month": "December, 2026", "view": "calendar"},
+            )
+
+        self.assertEqual(export_response.status_code, 200)
+        exported_entries = [
+            entry
+            for week in render_template.call_args.args[1]["calendar_weeks"]
+            for day in week
+            for entry in day["shifts"]
+        ]
+        self.assertIn("meet", {entry.schedule_type for entry in exported_entries})
+        self.assertIn(
+            "Dryland",
+            {
+                entry.event_label
+                for entry in exported_entries
+                if entry.schedule_type == "swim"
+            },
+        )
+
+    def test_swim_meet_edit_and_delete_are_scoped_to_the_logged_in_user(self):
+        meet = SwimMeet.objects.create(
+            user=self.user,
+            date="2026-12-03",
+            title="Local Meet",
+            start_time="08:00",
+            end_time="12:00",
+        )
+        other_user = User.objects.create_user(username="other-swimmer")
+        other_meet = SwimMeet.objects.create(
+            user=other_user,
+            date="2026-12-03",
+            start_time="08:00",
+            end_time="12:00",
+        )
+
+        response = self.client.post(
+            reverse("swim_meet_edit", args=[meet.pk]),
+            {
+                "date": "2026-12-04",
+                "title": "Updated Local Meet",
+                "start_time": "09:00",
+                "end_time": "13:00",
+                "location": "North Pool",
+                "notes": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        meet.refresh_from_db()
+        self.assertEqual(meet.title, "Updated Local Meet")
+        self.assertEqual(meet.date, date(2026, 12, 4))
+
+        response = self.client.post(
+            reverse("swim_meet_delete", args=[meet.pk]),
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(SwimMeet.objects.filter(pk=meet.pk).exists())
+        self.assertTrue(SwimMeet.objects.filter(pk=other_meet.pk).exists())
 
     def test_swim_practice_rejects_end_time_before_start_time(self):
         response = self.client.post(

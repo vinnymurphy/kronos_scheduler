@@ -24,8 +24,8 @@ from django.views.decorators.http import (
 )
 from weasyprint import HTML
 
-from .forms import ScheduleUploadForm, SwimPracticeForm
-from .models import ShiftEntry, SwimPractice, WorkweekPreference
+from .forms import ScheduleUploadForm, SwimMeetForm, SwimPracticeForm
+from .models import ShiftEntry, SwimMeet, SwimPractice, WorkweekPreference
 from .parsers import parse_kronos_schedule, parse_past_hours
 from .services import import_schedule_json, save_api_shift, save_pasted_shift
 
@@ -178,6 +178,7 @@ def schedule_list_view(request):
         return HttpResponseBadRequest("Invalid year.")
 
     practice_form = SwimPracticeForm()
+    meet_form = SwimMeetForm()
     if request.method == "POST":
         if request.POST.get("action") == "save_swim_practice":
             practice_form = SwimPracticeForm(request.POST)
@@ -189,6 +190,14 @@ def schedule_list_view(request):
                 return redirect_to_schedule_month(
                     practice.date.year, practice.date.month
                 )
+        elif request.POST.get("action") == "save_swim_meet":
+            meet_form = SwimMeetForm(request.POST)
+            if meet_form.is_valid():
+                meet = meet_form.save(commit=False)
+                meet.user = request.user
+                meet.save()
+                messages.success(request, "Swim meet saved.")
+                return redirect_to_schedule_month(meet.date.year, meet.date.month)
         elif request.POST.get("action") == "save_workweek_start":
             week_start = request.POST.get("week_start")
             valid_starts = dict(WorkweekPreference.WEEK_START_CHOICES)
@@ -230,11 +239,13 @@ def schedule_list_view(request):
 
     user_shifts = ShiftEntry.objects.filter(user=request.user)
     user_practices = SwimPractice.objects.filter(user=request.user)
+    user_meets = SwimMeet.objects.filter(user=request.user)
     available_years = {
         current_year,
         selected_year,
         *(year.year for year in user_shifts.dates("date", "year", order="DESC")),
         *(year.year for year in user_practices.dates("date", "year", order="DESC")),
+        *(year.year for year in user_meets.dates("date", "year", order="DESC")),
     }
     calendar_week_start = get_workweek_start(request.user)
     month_options = []
@@ -297,6 +308,7 @@ def schedule_list_view(request):
 
     shifts = get_schedule_shifts(request.user).filter(date__year=selected_year)
     swim_practices = user_practices.filter(date__year=selected_year)
+    swim_meets = user_meets.filter(date__year=selected_year)
 
     return render(
         request,
@@ -304,7 +316,9 @@ def schedule_list_view(request):
         {
             "shifts": shifts,
             "swim_practices": swim_practices,
+            "swim_meets": swim_meets,
             "practice_form": practice_form,
+            "meet_form": meet_form,
             "unique_months": unique_months,
             "month_options": month_options,
             "available_years": sorted(available_years, reverse=True),
@@ -483,9 +497,11 @@ def get_month_date_range(month):
 def get_schedule_entries(user, year=None):
     shifts = get_schedule_shifts(user)
     practices = SwimPractice.objects.filter(user=user)
+    meets = SwimMeet.objects.filter(user=user)
     if year is not None:
         shifts = shifts.filter(date__year=year)
         practices = practices.filter(date__year=year)
+        meets = meets.filter(date__year=year)
 
     entries = [
         SimpleNamespace(
@@ -515,10 +531,30 @@ def get_schedule_entries(user, year=None):
             break_hours=None,
             schedule_type="swim",
             title=practice.title,
+            event_label=practice.practice_type_label,
             location=practice.location,
             notes=practice.notes,
         )
         for practice in practices
+    )
+    entries.extend(
+        SimpleNamespace(
+            date=meet.date,
+            is_off=False,
+            overall_time=(
+                f"{meet.start_time.strftime('%I:%M %p').lstrip('0')} - "
+                f"{meet.end_time.strftime('%I:%M %p').lstrip('0')}"
+            ),
+            gross_hours=None,
+            break_time="",
+            break_hours=None,
+            schedule_type="meet",
+            title=meet.title,
+            event_label="Meet",
+            location=meet.location,
+            notes=meet.notes,
+        )
+        for meet in meets
     )
     return entries
 
@@ -617,6 +653,41 @@ def swim_practice_edit_view(request, practice_id):
         request,
         "scheduler/swim_practice_form.html",
         {"form": form, "practice": practice},
+    )
+
+
+@login_required
+@require_POST
+def swim_meet_delete_view(request, meet_id):
+    meet = get_object_or_404(
+        SwimMeet,
+        pk=meet_id,
+        user=request.user,
+    )
+    meet_year = meet.date.year
+    meet_month = meet.date.month
+    meet.delete()
+    messages.success(request, "Swim meet deleted.")
+    return redirect_to_schedule_month(meet_year, meet_month)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def swim_meet_edit_view(request, meet_id):
+    meet = get_object_or_404(
+        SwimMeet,
+        pk=meet_id,
+        user=request.user,
+    )
+    form = SwimMeetForm(request.POST or None, instance=meet)
+    if request.method == "POST" and form.is_valid():
+        meet = form.save()
+        messages.success(request, "Swim meet updated.")
+        return redirect_to_schedule_month(meet.date.year, meet.date.month)
+    return render(
+        request,
+        "scheduler/swim_meet_form.html",
+        {"form": form, "meet": meet},
     )
 
 

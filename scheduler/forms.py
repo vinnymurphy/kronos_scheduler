@@ -2,10 +2,18 @@ from pathlib import Path
 from typing import ClassVar
 
 from django.core.exceptions import ValidationError
-from django.forms import CharField, FileField, Form, ModelForm, Textarea, TimeInput
+from django.forms import (
+    CharField,
+    ChoiceField,
+    FileField,
+    Form,
+    ModelForm,
+    Textarea,
+    TimeInput,
+)
 from django.forms.widgets import DateInput, FileInput
 
-from .models import SwimPractice
+from .models import SwimMeet, SwimPractice
 
 MAX_JSON_UPLOAD_SIZE = 5 * 1024 * 1024
 
@@ -46,8 +54,37 @@ class ScheduleUploadForm(Form):
 
 
 class SwimPracticeForm(ModelForm):
+    practice_type = ChoiceField(
+        choices=SwimPractice.PracticeType.choices,
+        required=False,
+        initial=SwimPractice.PracticeType.SWIM,
+    )
+
     class Meta:
         model = SwimPractice
+        fields = (
+            "date",
+            "title",
+            "practice_type",
+            "start_time",
+            "end_time",
+            "location",
+            "notes",
+        )
+        widgets: ClassVar[dict[str, object]] = {
+            "date": DateInput(attrs={"type": "date"}),
+            "start_time": TimeInput(attrs={"type": "time"}, format="%H:%M"),
+            "end_time": TimeInput(attrs={"type": "time"}, format="%H:%M"),
+            "notes": Textarea(attrs={"rows": 2}),
+        }
+
+    def clean_practice_type(self):
+        return self.cleaned_data.get("practice_type") or SwimPractice.PracticeType.SWIM
+
+
+class SwimMeetForm(ModelForm):
+    class Meta:
+        model = SwimMeet
         fields = ("date", "title", "start_time", "end_time", "location", "notes")
         widgets: ClassVar[dict[str, object]] = {
             "date": DateInput(attrs={"type": "date"}),

@@ -6,6 +6,8 @@ from .views import (
     schedule_export_pdf_view,
     schedule_list_view,
     schedule_upload_view,
+    swim_meet_delete_view,
+    swim_meet_edit_view,
     swim_practice_delete_view,
     swim_practice_edit_view,
 )
@@ -25,5 +27,15 @@ urlpatterns = [
         "practices/<int:practice_id>/edit/",
         swim_practice_edit_view,
         name="swim_practice_edit",
+    ),
+    path(
+        "meets/<int:meet_id>/delete/",
+        swim_meet_delete_view,
+        name="swim_meet_delete",
+    ),
+    path(
+        "meets/<int:meet_id>/edit/",
+        swim_meet_edit_view,
+        name="swim_meet_edit",
     ),
 ]

@@ -73,6 +73,11 @@
                 font-weight: bold;
             }
 
+            .meet {
+                color: #7c3aed;
+                font-weight: bold;
+            }
+
             tr {
                 page-break-inside: avoid;
             }
@@ -101,7 +106,15 @@
                                         {% for shift in day.shifts %}
                                             {% if shift.schedule_type == "swim" %}
                                                 <div class="shift practice">
-                                                    Swim: {{ shift.title }}
+                                                    {{ shift.event_label|default:"Swim" }}: {{ shift.title }}
+                                                    <br>
+                                                    {{ shift.overall_time }}
+                                                    {% if shift.location %}<br>{{ shift.location }}{% endif %}
+                                                    {% if shift.notes %}<br>{{ shift.notes }}{% endif %}
+                                                </div>
+                                            {% elif shift.schedule_type == "meet" %}
+                                                <div class="shift meet">
+                                                    Meet: {{ shift.title }}
                                                     <br>
                                                     {{ shift.overall_time }}
                                                     {% if shift.location %}<br>{{ shift.location }}{% endif %}

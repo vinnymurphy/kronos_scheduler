@@ -5,6 +5,7 @@ from .models import (
     Shift,
     ShiftEntry,
     ShiftSegment,
+    SwimMeet,
     SwimPractice,
     WorkweekPreference,
 )
@@ -15,6 +16,7 @@ admin.site.register(
         Shift,
         ShiftEntry,
         ShiftSegment,
+        SwimMeet,
         SwimPractice,
         WorkweekPreference,
     ]

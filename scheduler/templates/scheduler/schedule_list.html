@@ -39,8 +39,16 @@
             background: #f0fff4;
         }
 
+        .meet-row {
+            background: #fff8e1;
+        }
+
         .calendar-practice {
             color: #146c43;
+        }
+
+        .calendar-meet {
+            color: #7c3aed;
         }
 
         .hours-summary-table th,
@@ -90,15 +98,29 @@
     {% endif %}
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white">
-            <h3 class="h5 mb-0">Add swim practice</h3>
+            <h3 class="h5 mb-0">Add practice</h3>
         </div>
         <div class="card-body">
-            <p class="text-muted small">Practices are kept separate from Lowe’s worked hours. Add multiple practices on the same day if needed.</p>
+            <p class="text-muted small">Practices are kept separate from Lowe’s worked hours. Choose swim or dryland and add multiple practices on the same day if needed.</p>
             <form method="post">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="save_swim_practice">
                 {{ practice_form.as_p }}
-                <button class="btn btn-success btn-sm" type="submit">Save swim practice</button>
+                <button class="btn btn-success btn-sm" type="submit">Save practice</button>
+            </form>
+        </div>
+    </div>
+    <div class="card shadow-sm border-0 mb-4">
+        <div class="card-header bg-white">
+            <h3 class="h5 mb-0">Add swim meet</h3>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small">Meets are shown alongside practices and work shifts, but are not counted as worked hours.</p>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_swim_meet">
+                {{ meet_form.as_p }}
+                <button class="btn btn-success btn-sm" type="submit">Save meet</button>
             </form>
         </div>
     </div>
@@ -350,6 +372,7 @@
                     {% for practice in swim_practices %}
                         <tr class="schedule-row practice-row"
                             data-entry-type="swim"
+                            data-event-label="{{ practice.practice_type_label }}"
                             data-month="{{ practice.date|date:'F, Y' }}"
                             data-date="{{ practice.date|date:'Y-m-d' }}"
                             data-status="SCHEDULED"
@@ -358,7 +381,7 @@
                             data-location="{{ practice.location }}">
                             <td class="py-3 ps-3 fw-bold text-secondary">
                                 {{ practice.date|date:"l, F j, Y" }}
-                                <span class="badge text-bg-success ms-1">Swim team</span>
+                                <span class="badge text-bg-success ms-1">{{ practice.practice_type_label }}</span>
                             </td>
                             <td class="py-3 text-success fw-medium">
                                 {{ practice.title }}
@@ -372,7 +395,7 @@
                                 {% if not practice.location and not practice.notes %}-{% endif %}
                             </td>
                             <td class="py-3 pe-3">
-                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">Practice</span>
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">{{ practice.practice_type_label }} practice</span>
                                 <a class="btn btn-outline-success btn-sm ms-1"
                                    href="{% url 'swim_practice_edit' practice.id %}">Edit</a>
                                 <form method="post"
@@ -384,11 +407,49 @@
                             </td>
                         </tr>
                     {% endfor %}
-                    {% if not shifts and not swim_practices %}
+                    {% for meet in swim_meets %}
+                        <tr class="schedule-row meet-row"
+                            data-entry-type="meet"
+                            data-event-label="Meet"
+                            data-month="{{ meet.date|date:'F, Y' }}"
+                            data-date="{{ meet.date|date:'Y-m-d' }}"
+                            data-status="SCHEDULED"
+                            data-overall-time="{{ meet.start_time|time:'g:i A' }} - {{ meet.end_time|time:'g:i A' }}"
+                            data-title="{{ meet.title }}"
+                            data-location="{{ meet.location }}">
+                            <td class="py-3 ps-3 fw-bold text-secondary">
+                                {{ meet.date|date:"l, F j, Y" }}
+                                <span class="badge text-bg-warning ms-1">Meet</span>
+                            </td>
+                            <td class="py-3 text-success fw-medium">
+                                {{ meet.title }}
+                                <br>
+                                <span class="small">{{ meet.start_time|time:"g:i A" }} - {{ meet.end_time|time:"g:i A" }}</span>
+                            </td>
+                            <td class="py-3">-</td>
+                            <td class="py-3">
+                                {% if meet.location %}<div>{{ meet.location }}</div>{% endif %}
+                                {% if meet.notes %}<small class="text-muted">{{ meet.notes }}</small>{% endif %}
+                                {% if not meet.location and not meet.notes %}-{% endif %}
+                            </td>
+                            <td class="py-3 pe-3">
+                                <span class="badge bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25">Meet</span>
+                                <a class="btn btn-outline-success btn-sm ms-1"
+                                   href="{% url 'swim_meet_edit' meet.id %}">Edit</a>
+                                <form method="post"
+                                      action="{% url 'swim_meet_delete' meet.id %}"
+                                      class="d-inline">
+                                    {% csrf_token %}
+                                    <button class="btn btn-outline-danger btn-sm ms-1" type="submit">Delete</button>
+                                </form>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    {% if not shifts and not swim_practices and not swim_meets %}
                         <tr id="empty-row">
                             <td colspan="5" class="text-center py-5 text-muted">
                                 <i class="fa-regular fa-calendar-xmark fs-3 mb-2 d-block"></i>
-                                No saved schedule entries found. Add a practice or import your Lowe's schedule.
+                                No saved schedule entries found. Add a practice or meet, or import your Lowe's schedule.
                             </td>
                         </tr>
                     {% endif %}
@@ -724,17 +785,20 @@
             (shiftsByDate.get(isoDate) || []).forEach(row => {
                 if (row.dataset.status === 'OFF') return;
                 const details = document.createElement('div');
-                if (row.dataset.entryType === 'swim') {
-                    details.className = 'mt-1 calendar-practice';
+                if (row.dataset.entryType === 'swim' || row.dataset.entryType === 'meet') {
+                    details.className = row.dataset.entryType === 'meet'
+                        ? 'mt-1 calendar-meet'
+                        : 'mt-1 calendar-practice';
+                    const eventLabel = row.dataset.eventLabel || 'Swim';
                     details.textContent =
-                        `Swim: ${row.dataset.title} · ${row.dataset.overallTime}` +
+                        `${eventLabel}: ${row.dataset.title} · ${row.dataset.overallTime}` +
                         (row.dataset.location ? ` · ${row.dataset.location}` : '');
                 } else {
                     details.className = 'mt-1 text-primary';
                     details.textContent = `${row.dataset.overallTime} · ${row.dataset.grossHours} hrs`;
                 }
                 dayCell.appendChild(details);
-                if (row.dataset.entryType !== 'swim' && row.dataset.breakTime) {
+                if (row.dataset.entryType === 'lowes' && row.dataset.breakTime) {
                     const breakDetails = document.createElement('div');
                     breakDetails.className = 'small text-warning-emphasis';
                     breakDetails.textContent =
