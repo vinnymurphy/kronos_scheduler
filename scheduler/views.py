@@ -333,6 +333,14 @@ def schedule_list_view(request):
             "current_year": current_year,
             "past_hours_input": request.POST.get("past_hours", ""),
             "past_hours_year": request.POST.get("year", selected_year),
+            "past_hours_form_open": (
+                request.method == "POST"
+                and request.POST.get("action") == "parse_past_hours"
+            ),
+            "summary_form_open": (
+                request.method == "POST"
+                and request.POST.get("action") == "save_workweek_start"
+            ),
         },
     )
 

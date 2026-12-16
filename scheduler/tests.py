@@ -1016,7 +1016,36 @@ class ScheduleListOrderingTests(TestCase):
             response.context["week_start"],
             WorkweekPreference.SUNDAY,
         )
+        self.assertRegex(
+            response.content.decode(),
+            r'id="practice-form-collapse"\s+class="collapse"',
+        )
+        self.assertRegex(
+            response.content.decode(),
+            r'id="meet-form-collapse"\s+class="collapse"',
+        )
+        self.assertRegex(
+            response.content.decode(),
+            r'id="schedule-filters-collapse"\s+class="collapse"',
+        )
+        self.assertContains(response, 'data-bs-target="#practice-form-collapse"')
         self.assertContains(response, "let currentScheduleView = 'calendar'")
+        self.assertContains(response, "function hasTimeConflict(rows)")
+        self.assertContains(response, "calendar-day-time-conflict")
+        self.assertContains(response, "Overlapping schedule times")
+        page_html = response.content.decode()
+        self.assertLess(
+            page_html.index('id="calendar-view"'),
+            page_html.index('id="practice-form-collapse"'),
+        )
+        self.assertIn(
+            'id="table-view" class="card shadow-sm border-0 d-none"',
+            page_html,
+        )
+        self.assertRegex(
+            page_html,
+            r'id="calendar-view"\s+class="card shadow-sm border-0"',
+        )
 
     def test_schedule_list_is_bounded_to_selected_year(self):
         current_year = timezone.localdate().year
@@ -1318,6 +1347,10 @@ class ScheduleListOrderingTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "End time must be later than start time.")
+        self.assertRegex(
+            response.content.decode(),
+            r'id="practice-form-collapse"\s+class="collapse show"',
+        )
         self.assertFalse(SwimPractice.objects.exists())
 
     def test_swim_practice_delete_is_scoped_to_the_logged_in_user(self):

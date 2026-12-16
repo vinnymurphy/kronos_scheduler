@@ -30,6 +30,11 @@
             background: #f8f9fa;
         }
 
+        .calendar-day-time-conflict {
+            background: #fff1f2;
+            border: 2px solid #dc3545;
+        }
+
         .calendar-day-number {
             font-size: 0.8rem;
             font-weight: 700;
@@ -49,6 +54,19 @@
 
         .calendar-meet {
             color: #7c3aed;
+        }
+
+        .section-collapse-toggle::after {
+            content: "+";
+            display: inline-block;
+            font-weight: 700;
+            margin-left: 0.5rem;
+            text-align: center;
+            width: 1em;
+        }
+
+        .section-collapse-toggle[aria-expanded="true"]::after {
+            content: "-";
         }
 
         .hours-summary-table th,
@@ -96,375 +114,262 @@
             {% endfor %}
         </div>
     {% endif %}
+    {% include "scheduler/schedule_view.html" %}
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white">
-            <h3 class="h5 mb-0">Add practice</h3>
+            <h3 class="h5 mb-0">
+                <button class="btn btn-link p-0 text-decoration-none text-dark section-collapse-toggle{% if not practice_form.errors %} collapsed{% endif %}"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#practice-form-collapse"
+                        aria-expanded="{% if practice_form.errors %}true{% else %}false{% endif %}"
+                        aria-controls="practice-form-collapse">Add practice</button>
+            </h3>
         </div>
-        <div class="card-body">
-            <p class="text-muted small">Practices are kept separate from Lowe’s worked hours. Choose swim or dryland and add multiple practices on the same day if needed.</p>
-            <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="save_swim_practice">
-                {{ practice_form.as_p }}
-                <button class="btn btn-success btn-sm" type="submit">Save practice</button>
-            </form>
+        <div id="practice-form-collapse"
+             class="collapse{% if practice_form.errors %} show{% endif %}">
+            <div class="card-body">
+                <p class="text-muted small">Practices are kept separate from Lowe’s worked hours. Choose swim or dryland and add multiple practices on the same day if needed.</p>
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="save_swim_practice">
+                    {{ practice_form.as_p }}
+                    <button class="btn btn-success btn-sm" type="submit">Save practice</button>
+                </form>
+            </div>
         </div>
     </div>
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white">
-            <h3 class="h5 mb-0">Add swim meet</h3>
+            <h3 class="h5 mb-0">
+                <button class="btn btn-link p-0 text-decoration-none text-dark section-collapse-toggle{% if not meet_form.errors %} collapsed{% endif %}"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#meet-form-collapse"
+                        aria-expanded="{% if meet_form.errors %}true{% else %}false{% endif %}"
+                        aria-controls="meet-form-collapse">Add swim meet</button>
+            </h3>
         </div>
-        <div class="card-body">
-            <p class="text-muted small">Meets are shown alongside practices and work shifts, but are not counted as worked hours.</p>
-            <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="save_swim_meet">
-                {{ meet_form.as_p }}
-                <button class="btn btn-success btn-sm" type="submit">Save meet</button>
-            </form>
+        <div id="meet-form-collapse"
+             class="collapse{% if meet_form.errors %} show{% endif %}">
+            <div class="card-body">
+                <p class="text-muted small">Meets are shown alongside practices and work shifts, but are not counted as worked hours.</p>
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="save_swim_meet">
+                    {{ meet_form.as_p }}
+                    <button class="btn btn-success btn-sm" type="submit">Save meet</button>
+                </form>
+            </div>
         </div>
     </div>
     <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-white">
-            <h3 class="h5 mb-0">Add past work hours</h3>
+            <h3 class="h5 mb-0">
+                <button class="btn btn-link p-0 text-decoration-none text-dark section-collapse-toggle{% if not past_hours_form_open %} collapsed{% endif %}"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#past-hours-collapse"
+                        aria-expanded="{% if past_hours_form_open %}true{% else %}false{% endif %}"
+                        aria-controls="past-hours-collapse">Add past work hours</button>
+            </h3>
         </div>
-        <div class="card-body">
-            <p class="text-muted small">
-                Enter one date per line, then one or more Lowe's work ranges. Split ranges with
-                "and" or semicolons. If a date omits its year, the year below is used.
-                Saving replaces the existing Lowe's entry on those dates.
-            </p>
-            <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="parse_past_hours">
-                <div class="row g-3">
-                    <div class="col-12 col-md-2">
-                        <label for="past-hours-year" class="form-label">Default year</label>
-                        <input id="past-hours-year"
-                               class="form-control"
-                               type="number"
-                               name="year"
-                               min="1"
-                               max="9999"
-                               value="{{ past_hours_year }}"
-                               required>
+        <div id="past-hours-collapse"
+             class="collapse{% if past_hours_form_open %} show{% endif %}">
+            <div class="card-body">
+                <p class="text-muted small">
+                    Enter one date per line, then one or more Lowe's work ranges. Split ranges with
+                    "and" or semicolons. If a date omits its year, the year below is used.
+                    Saving replaces the existing Lowe's entry on those dates.
+                </p>
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="parse_past_hours">
+                    <div class="row g-3">
+                        <div class="col-12 col-md-2">
+                            <label for="past-hours-year" class="form-label">Default year</label>
+                            <input id="past-hours-year"
+                                   class="form-control"
+                                   type="number"
+                                   name="year"
+                                   min="1"
+                                   max="9999"
+                                   value="{{ past_hours_year }}"
+                                   required>
+                        </div>
+                        <div class="col-12 col-md-10">
+                            <label for="past-hours-input" class="form-label">Dates and work ranges</label>
+                            <textarea id="past-hours-input"
+                                      class="form-control"
+                                      name="past_hours"
+                                      rows="4"
+                                      placeholder="11/1 7:55 am - 12:15 pm&#10;11/3 9:57 - 2:41pm and 3:40-4:56 pm"
+                                      required>{{ past_hours_input }}</textarea>
+                        </div>
                     </div>
-                    <div class="col-12 col-md-10">
-                        <label for="past-hours-input" class="form-label">Dates and work ranges</label>
-                        <textarea id="past-hours-input"
-                                  class="form-control"
-                                  name="past_hours"
-                                  rows="4"
-                                  placeholder="11/1 7:55 am - 12:15 pm&#10;11/3 9:57 - 2:41pm and 3:40-4:56 pm"
-                                  required>{{ past_hours_input }}</textarea>
-                    </div>
-                </div>
-                <button class="btn btn-primary btn-sm mt-3" type="submit">Calculate and save hours</button>
-            </form>
+                    <button class="btn btn-primary btn-sm mt-3" type="submit">Calculate and save hours</button>
+                </form>
+            </div>
         </div>
     </div>
     <section id="biweekly-summary"
              class="card shadow-sm border-0 mb-4"
              data-week-start="{{ week_start }}"
              aria-labelledby="biweekly-summary-title">
-        <div class="card-header bg-white d-flex flex-wrap gap-3 justify-content-between align-items-center">
+        <div class="card-header bg-white">
             <div>
-                <h3 id="biweekly-summary-title" class="h5 mb-1">Biweekly hours summary</h3>
+                <h3 class="h5 mb-1">
+                    <button id="biweekly-summary-title"
+                            class="btn btn-link p-0 text-decoration-none text-dark section-collapse-toggle{% if not summary_form_open %} collapsed{% endif %}"
+                            type="button"
+                            data-bs-toggle="collapse"
+                            data-bs-target="#biweekly-summary-collapse"
+                            aria-expanded="{% if summary_form_open %}true{% else %}false{% endif %}"
+                            aria-controls="biweekly-summary-collapse">Biweekly hours summary</button>
+                </h3>
                 <p id="summary-visible-range" class="text-muted small mb-0">Lowe's worked hours only</p>
             </div>
-            <form method="post" class="d-flex gap-2 align-items-center">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="save_workweek_start">
-                <label for="workweek-start" class="form-label small mb-0">Workweek starts</label>
-                <select id="workweek-start"
-                        name="week_start"
-                        class="form-select form-select-sm">
-                    <option value="sunday" {% if week_start == "sunday" %}selected{% endif %}>Sunday</option>
-                    <option value="monday" {% if week_start == "monday" %}selected{% endif %}>Monday</option>
-                    <option value="saturday" {% if week_start == "saturday" %}selected{% endif %}>Saturday</option>
-                </select>
-                <button class="btn btn-outline-primary btn-sm" type="submit">Save</button>
-            </form>
         </div>
-        <div class="card-body">
-            <p class="small text-muted">
-                Swim practices are excluded. Lowe's worked hours exclude recorded breaks. Overtime is estimated as hours over 40
-                in each configured workweek; periods pair consecutive workweeks from the
-                first visible workweek. This is a planning estimate, not a payroll determination.
-            </p>
-            <div class="row g-3 mb-3">
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <div class="border rounded p-3 h-100">
-                        <div class="small text-muted">Visible worked hours</div>
-                        <div id="visible-hours-total" class="h4 mb-0">0h 00m</div>
+        <div id="biweekly-summary-collapse"
+             class="collapse{% if summary_form_open %} show{% endif %}">
+            <div class="card-body">
+                <form method="post" class="d-flex flex-wrap gap-2 align-items-center mb-3">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="save_workweek_start">
+                    <label for="workweek-start" class="form-label small mb-0">Workweek starts</label>
+                    <select id="workweek-start"
+                            name="week_start"
+                            class="form-select form-select-sm w-auto">
+                        <option value="sunday" {% if week_start == "sunday" %}selected{% endif %}>Sunday</option>
+                        <option value="monday" {% if week_start == "monday" %}selected{% endif %}>Monday</option>
+                        <option value="saturday" {% if week_start == "saturday" %}selected{% endif %}>Saturday</option>
+                    </select>
+                    <button class="btn btn-outline-primary btn-sm" type="submit">Save</button>
+                </form>
+                <p class="small text-muted">
+                    Swim practices are excluded. Lowe's worked hours exclude recorded breaks. Overtime is estimated as hours over 40
+                    in each configured workweek; periods pair consecutive workweeks from the
+                    first visible workweek. This is a planning estimate, not a payroll determination.
+                </p>
+                <div class="row g-3 mb-3">
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <div class="border rounded p-3 h-100">
+                            <div class="small text-muted">Visible worked hours</div>
+                            <div id="visible-hours-total" class="h4 mb-0">0h 00m</div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <div class="border rounded p-3 h-100">
+                            <div class="small text-muted">Estimated weekly overtime</div>
+                            <div id="visible-overtime-total" class="h4 mb-0">0h 00m</div>
+                        </div>
                     </div>
                 </div>
-                <div class="col-12 col-sm-6 col-lg-3">
-                    <div class="border rounded p-3 h-100">
-                        <div class="small text-muted">Estimated weekly overtime</div>
-                        <div id="visible-overtime-total" class="h4 mb-0">0h 00m</div>
-                    </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle hours-summary-table mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th scope="col">Two-week period</th>
+                                <th scope="col">Week 1 worked</th>
+                                <th scope="col">Week 1 OT</th>
+                                <th scope="col">Week 2 worked</th>
+                                <th scope="col">Week 2 OT</th>
+                                <th scope="col">Period worked</th>
+                                <th scope="col">Total OT</th>
+                            </tr>
+                        </thead>
+                        <tbody id="biweekly-summary-body">
+                            <tr>
+                                <td colspan="7" class="text-muted">No visible shifts to summarize.</td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-sm table-bordered align-middle hours-summary-table mb-0">
-                    <thead class="table-light">
-                        <tr>
-                            <th scope="col">Two-week period</th>
-                            <th scope="col">Week 1 worked</th>
-                            <th scope="col">Week 1 OT</th>
-                            <th scope="col">Week 2 worked</th>
-                            <th scope="col">Week 2 OT</th>
-                            <th scope="col">Period worked</th>
-                            <th scope="col">Total OT</th>
-                        </tr>
-                    </thead>
-                    <tbody id="biweekly-summary-body">
-                        <tr>
-                            <td colspan="7" class="text-muted">No visible shifts to summarize.</td>
-                        </tr>
-                    </tbody>
-                </table>
             </div>
         </div>
     </section>
     <!-- Filter & Search Controls Bar -->
     <div class="card shadow-sm border-0 mb-4">
-        <div class="card-body">
-            <div class="row g-3 align-items-center justify-content-between">
-                <div class="col-12 col-md-8">
-                    <div class="row g-2">
-                        <form method="get" class="col-12 col-sm-6 col-md-3">
-                            <label for="filter-year" class="form-label small mb-1">Year</label>
-                            <select id="filter-year"
-                                    name="year"
-                                    onchange="this.form.submit()"
-                                    class="form-select form-select-sm bg-light">
-                                {% for year in available_years %}
-                                    <option value="{{ year }}"
-                                            {% if year == selected_year %}selected{% endif %}>{{ year }}</option>
-                                {% endfor %}
-                            </select>
-                        </form>
-                        <!-- Start Date Filter -->
-                        <div class="col-12 col-sm-6 col-md-3">
-                            <label for="filter-start-date" class="form-label small mb-1">Start date</label>
-                            <input type="date"
-                                   id="filter-start-date"
-                                   oninput="applyFilters()"
-                                   value="{{ selected_start_date|date:'Y-m-d' }}"
-                                   class="form-control form-control-sm bg-light"
-                                   aria-describedby="start-date-help">
-                            <div id="start-date-help" class="form-text">Beginning of visible range.</div>
-                        </div>
-                        <div class="col-12 col-sm-6 col-md-3">
-                            <label for="filter-end-date" class="form-label small mb-1">End date</label>
-                            <input type="date"
-                                   id="filter-end-date"
-                                   oninput="applyFilters()"
-                                   value="{{ selected_end_date|date:'Y-m-d' }}"
-                                   class="form-control form-control-sm bg-light">
-                        </div>
-                        <!-- Month Filter -->
-                        <div class="col-12 col-sm-6 col-md-3">
-                            <select id="filter-month"
-                                    onchange="changeMonthFilter()"
-                                    class="form-select form-select-sm bg-light">
-                                <option value="ALL"
-                                        {% if selected_month == "ALL" %}selected{% endif %}>All Months</option>
-                                {% for option in month_options %}
-                                    <option value="{{ option.label }}"
-                                            data-range-start="{{ option.start|date:'Y-m-d' }}"
-                                            data-range-end="{{ option.end|date:'Y-m-d' }}"
-                                            {% if selected_month == option.label %}selected{% endif %}>{{ option.label }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <!-- Status Filter -->
-                        <div class="col-12 col-sm-6 col-md-3">
-                            <select id="filter-status"
-                                    onchange="applyFilters()"
-                                    class="form-select form-select-sm bg-light">
-                                <option value="ALL">All Statuses</option>
-                                <option value="SCHEDULED">Scheduled</option>
-                                <option value="OFF">Off Day</option>
-                            </select>
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <h3 class="h5 mb-0">
+                <button class="btn btn-link p-0 text-decoration-none text-dark section-collapse-toggle collapsed"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#schedule-filters-collapse"
+                        aria-expanded="false"
+                        aria-controls="schedule-filters-collapse">Date and status filters</button>
+            </h3>
+            <div class="text-muted small">
+                Showing <span id="visible-count" class="fw-bold text-dark">0</span> entries
+            </div>
+        </div>
+        <div id="schedule-filters-collapse" class="collapse">
+            <div class="card-body">
+                <div class="row g-3 align-items-center justify-content-between">
+                    <div class="col-12 col-md-8">
+                        <div class="row g-2">
+                            <form method="get" class="col-12 col-sm-6 col-md-3">
+                                <label for="filter-year" class="form-label small mb-1">Year</label>
+                                <select id="filter-year"
+                                        name="year"
+                                        onchange="this.form.submit()"
+                                        class="form-select form-select-sm bg-light">
+                                    {% for year in available_years %}
+                                        <option value="{{ year }}"
+                                                {% if year == selected_year %}selected{% endif %}>{{ year }}</option>
+                                    {% endfor %}
+                                </select>
+                            </form>
+                            <!-- Start Date Filter -->
+                            <div class="col-12 col-sm-6 col-md-3">
+                                <label for="filter-start-date" class="form-label small mb-1">Start date</label>
+                                <input type="date"
+                                       id="filter-start-date"
+                                       oninput="applyFilters()"
+                                       value="{{ selected_start_date|date:'Y-m-d' }}"
+                                       class="form-control form-control-sm bg-light"
+                                       aria-describedby="start-date-help">
+                                <div id="start-date-help" class="form-text">Beginning of visible range.</div>
+                            </div>
+                            <div class="col-12 col-sm-6 col-md-3">
+                                <label for="filter-end-date" class="form-label small mb-1">End date</label>
+                                <input type="date"
+                                       id="filter-end-date"
+                                       oninput="applyFilters()"
+                                       value="{{ selected_end_date|date:'Y-m-d' }}"
+                                       class="form-control form-control-sm bg-light">
+                            </div>
+                            <!-- Month Filter -->
+                            <div class="col-12 col-sm-6 col-md-3">
+                                <select id="filter-month"
+                                        onchange="changeMonthFilter()"
+                                        class="form-select form-select-sm bg-light">
+                                    <option value="ALL"
+                                            {% if selected_month == "ALL" %}selected{% endif %}>All Months</option>
+                                    {% for option in month_options %}
+                                        <option value="{{ option.label }}"
+                                                data-range-start="{{ option.start|date:'Y-m-d' }}"
+                                                data-range-end="{{ option.end|date:'Y-m-d' }}"
+                                                {% if selected_month == option.label %}selected{% endif %}>{{ option.label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <!-- Status Filter -->
+                            <div class="col-12 col-sm-6 col-md-3">
+                                <select id="filter-status"
+                                        onchange="applyFilters()"
+                                        class="form-select form-select-sm bg-light">
+                                    <option value="ALL">All Statuses</option>
+                                    <option value="SCHEDULED">Scheduled</option>
+                                    <option value="OFF">Off Day</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
-                </div>
-                <div class="col-12 col-md-auto text-md-end text-muted small">
-                    Showing <span id="visible-count" class="fw-bold text-dark">0</span> entries
                 </div>
             </div>
         </div>
     </div>
-    <!-- Shift Table Container -->
-    <div class="d-flex justify-content-end mb-2">
-        <div class="btn-group btn-group-sm"
-             role="group"
-             aria-label="Schedule view">
-            <button type="button"
-                    id="table-view-button"
-                    class="btn btn-dark"
-                    onclick="switchScheduleView('table')">Table</button>
-            <button type="button"
-                    id="calendar-view-button"
-                    class="btn btn-outline-dark"
-                    onclick="switchScheduleView('calendar')">Calendar</button>
-        </div>
-    </div>
-    <div id="table-view" class="card shadow-sm border-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0 small">
-                <thead class="table-dark text-uppercase fs-7">
-                    <tr>
-                        <th id="date-column" class="py-3 ps-3" aria-sort="descending">
-                            <button id="sort-date"
-                                    type="button"
-                                    class="btn btn-link link-light text-decoration-none fw-bold p-0"
-                                    aria-label="Sort by day and date, latest to earliest"
-                                    onclick="toggleDateSort()">
-                                Day and date <span id="sort-date-icon" aria-hidden="true">↓</span>
-                            </button>
-                        </th>
-                        <th class="py-3">Schedule</th>
-                        <th class="py-3">Hours</th>
-                        <th class="py-3">Break / Details</th>
-                        <th class="py-3 pe-3">Status / Actions</th>
-                    </tr>
-                </thead>
-                <tbody id="shift-table-body">
-                    {% for s in shifts %}
-                        <tr class="schedule-row shift-row"
-                            data-entry-type="lowes"
-                            data-month="{{ s.date|date:'F, Y' }}"
-                            data-date="{{ s.date|date:'Y-m-d' }}"
-                            data-status="{% if s.is_off %}OFF{% else %}SCHEDULED{% endif %}"
-                            data-overall-time="{{ s.overall_time|default:'' }}"
-                            data-gross-hours="{{ s.gross_hours }}"
-                            data-break-time="{{ s.break_time|default:'' }}"
-                            data-break-hours="{{ s.break_hours }}"
-                            data-worked-minutes="{{ s.worked_minutes|default_if_none:'' }}">
-                            <td class="py-3 ps-3 fw-bold text-secondary">
-                                {{ s.date|date:"l, F j, Y" }}
-                                <span class="badge text-bg-primary ms-1">Lowe's</span>
-                            </td>
-                            <td class="py-3">
-                                {% if s.overall_time %}
-                                    <span class="text-dark fw-medium">{{ s.overall_time }}</span>
-                                {% else %}
-                                    <span class="text-muted">-</span>
-                                {% endif %}
-                            </td>
-                            <td class="py-3 fw-bold text-success">{{ s.gross_hours }} hrs</td>
-                            <td class="py-3 text-warning-emphasis">
-                                {% if s.break_time %}{{ s.break_time }} ({{ s.break_hours }} hrs){% else %}-{% endif %}
-                            </td>
-                            <td class="py-3 pe-3">
-                                {% if s.is_off %}
-                                    <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">Off / None</span>
-                                {% else %}
-                                    <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">Scheduled</span>
-                                {% endif %}
-                            </td>
-                        </tr>
-                    {% endfor %}
-                    {% for practice in swim_practices %}
-                        <tr class="schedule-row practice-row"
-                            data-entry-type="swim"
-                            data-event-label="{{ practice.practice_type_label }}"
-                            data-month="{{ practice.date|date:'F, Y' }}"
-                            data-date="{{ practice.date|date:'Y-m-d' }}"
-                            data-status="SCHEDULED"
-                            data-overall-time="{{ practice.start_time|time:'g:i A' }} - {{ practice.end_time|time:'g:i A' }}"
-                            data-title="{{ practice.title }}"
-                            data-location="{{ practice.location }}">
-                            <td class="py-3 ps-3 fw-bold text-secondary">
-                                {{ practice.date|date:"l, F j, Y" }}
-                                <span class="badge text-bg-success ms-1">{{ practice.practice_type_label }}</span>
-                            </td>
-                            <td class="py-3 text-success fw-medium">
-                                {{ practice.title }}
-                                <br>
-                                <span class="small">{{ practice.start_time|time:"g:i A" }} - {{ practice.end_time|time:"g:i A" }}</span>
-                            </td>
-                            <td class="py-3">-</td>
-                            <td class="py-3">
-                                {% if practice.location %}<div>{{ practice.location }}</div>{% endif %}
-                                {% if practice.notes %}<small class="text-muted">{{ practice.notes }}</small>{% endif %}
-                                {% if not practice.location and not practice.notes %}-{% endif %}
-                            </td>
-                            <td class="py-3 pe-3">
-                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">{{ practice.practice_type_label }} practice</span>
-                                <a class="btn btn-outline-success btn-sm ms-1"
-                                   href="{% url 'swim_practice_edit' practice.id %}">Edit</a>
-                                <form method="post"
-                                      action="{% url 'swim_practice_delete' practice.id %}"
-                                      class="d-inline">
-                                    {% csrf_token %}
-                                    <button class="btn btn-outline-danger btn-sm ms-1" type="submit">Delete</button>
-                                </form>
-                            </td>
-                        </tr>
-                    {% endfor %}
-                    {% for meet in swim_meets %}
-                        <tr class="schedule-row meet-row"
-                            data-entry-type="meet"
-                            data-event-label="Meet"
-                            data-month="{{ meet.date|date:'F, Y' }}"
-                            data-date="{{ meet.date|date:'Y-m-d' }}"
-                            data-status="SCHEDULED"
-                            data-overall-time="{{ meet.start_time|time:'g:i A' }} - {{ meet.end_time|time:'g:i A' }}"
-                            data-title="{{ meet.title }}"
-                            data-location="{{ meet.location }}">
-                            <td class="py-3 ps-3 fw-bold text-secondary">
-                                {{ meet.date|date:"l, F j, Y" }}
-                                <span class="badge text-bg-warning ms-1">Meet</span>
-                            </td>
-                            <td class="py-3 text-success fw-medium">
-                                {{ meet.title }}
-                                <br>
-                                <span class="small">{{ meet.start_time|time:"g:i A" }} - {{ meet.end_time|time:"g:i A" }}</span>
-                            </td>
-                            <td class="py-3">-</td>
-                            <td class="py-3">
-                                {% if meet.location %}<div>{{ meet.location }}</div>{% endif %}
-                                {% if meet.notes %}<small class="text-muted">{{ meet.notes }}</small>{% endif %}
-                                {% if not meet.location and not meet.notes %}-{% endif %}
-                            </td>
-                            <td class="py-3 pe-3">
-                                <span class="badge bg-warning bg-opacity-10 text-dark border border-warning border-opacity-25">Meet</span>
-                                <a class="btn btn-outline-success btn-sm ms-1"
-                                   href="{% url 'swim_meet_edit' meet.id %}">Edit</a>
-                                <form method="post"
-                                      action="{% url 'swim_meet_delete' meet.id %}"
-                                      class="d-inline">
-                                    {% csrf_token %}
-                                    <button class="btn btn-outline-danger btn-sm ms-1" type="submit">Delete</button>
-                                </form>
-                            </td>
-                        </tr>
-                    {% endfor %}
-                    {% if not shifts and not swim_practices and not swim_meets %}
-                        <tr id="empty-row">
-                            <td colspan="5" class="text-center py-5 text-muted">
-                                <i class="fa-regular fa-calendar-xmark fs-3 mb-2 d-block"></i>
-                                No saved schedule entries found. Add a practice or meet, or import your Lowe's schedule.
-                            </td>
-                        </tr>
-                    {% endif %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-    <section id="calendar-view"
-             class="card shadow-sm border-0 d-none"
-             data-week-start="{{ calendar_week_start }}"
-             aria-label="Schedule calendar">
-        <div class="card-body">
-            <div id="calendar-months" class="row g-3"></div>
-        </div>
-    </section>
 {% endblock %}
 {% block extra_js %}
     <script>
@@ -706,8 +611,91 @@
         return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
     }
 
+    function parseClockTime(value) {
+        const match = value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+        if (!match) return null;
+
+        let hour = Number(match[1]);
+        const minute = Number(match[2]);
+        const period = match[3]?.toUpperCase();
+        if (minute > 59 || (period && (hour < 1 || hour > 12)) ||
+            (!period && hour > 23)) {
+            return null;
+        }
+        if (period) hour = (hour % 12) + (period === 'PM' ? 12 : 0);
+        return hour * 60 + minute;
+    }
+
+    function parseTimeRanges(value) {
+        const ranges = [];
+        const pattern =
+            /(\d{1,2}:\d{2}\s*(?:AM|PM)?)[\s]*[-–][\s]*(\d{1,2}:\d{2}\s*(?:AM|PM)?)/gi;
+        let match;
+        while ((match = pattern.exec(value || '')) !== null) {
+            const start = parseClockTime(match[1]);
+            const end = parseClockTime(match[2]);
+            if (start === null || end === null) continue;
+            ranges.push({ start, end: end <= start ? end + 24 * 60 : end });
+        }
+        return ranges;
+    }
+
+    function subtractTimeRange(interval, excludedRange) {
+        if (excludedRange.end <= interval.start || excludedRange.start >= interval.end) {
+            return [interval];
+        }
+
+        const remaining = [];
+        if (excludedRange.start > interval.start) {
+            remaining.push({
+                start: interval.start,
+                end: Math.min(excludedRange.start, interval.end),
+            });
+        }
+        if (excludedRange.end < interval.end) {
+            remaining.push({
+                start: Math.max(excludedRange.end, interval.start),
+                end: interval.end,
+            });
+        }
+        return remaining.filter(range => range.end > range.start);
+    }
+
+    function getRowTimeRanges(row) {
+        let ranges = parseTimeRanges(row.dataset.overallTime);
+        if (row.dataset.entryType !== 'lowes' || !row.dataset.breakTime) {
+            return ranges;
+        }
+
+        const breaks = parseTimeRanges(row.dataset.breakTime);
+        breaks.forEach(breakRange => {
+            ranges = ranges.flatMap(range => subtractTimeRange(range, breakRange));
+        });
+        return ranges;
+    }
+
+    function hasTimeConflict(rows) {
+        const scheduledRows = rows.filter(row => row.dataset.status !== 'OFF');
+        for (let firstIndex = 0; firstIndex < scheduledRows.length; firstIndex++) {
+            const firstRanges = getRowTimeRanges(scheduledRows[firstIndex]);
+            for (let secondIndex = firstIndex + 1; secondIndex < scheduledRows.length; secondIndex++) {
+                const secondRanges = getRowTimeRanges(scheduledRows[secondIndex]);
+                if (firstRanges.some(first =>
+                    secondRanges.some(second =>
+                        first.start < second.end && second.start < first.end
+                    )
+                )) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     function renderCalendar() {
         const container = document.getElementById('calendar-months');
+        const conflictLegend = document.getElementById('calendar-conflict-legend');
+        conflictLegend.classList.add('d-none');
         const allRows = Array.from(document.querySelectorAll('.schedule-row'));
         const visibleRows = allRows.filter(row => row.style.display !== 'none');
         container.replaceChildren();
@@ -780,9 +768,19 @@
             const number = document.createElement('div');
             number.className = 'calendar-day-number';
             number.textContent = date.getUTCDate();
+            const dayRows = shiftsByDate.get(isoDate) || [];
+            if (hasTimeConflict(dayRows)) {
+                dayCell.classList.add('calendar-day-time-conflict');
+                const conflictBadge = document.createElement('span');
+                conflictBadge.className = 'badge text-bg-danger ms-1';
+                conflictBadge.textContent = 'Conflict';
+                conflictBadge.setAttribute('aria-label', 'Overlapping schedule times');
+                number.appendChild(conflictBadge);
+                conflictLegend.classList.remove('d-none');
+            }
             dayCell.appendChild(number);
 
-            (shiftsByDate.get(isoDate) || []).forEach(row => {
+            dayRows.forEach(row => {
                 if (row.dataset.status === 'OFF') return;
                 const details = document.createElement('div');
                 if (row.dataset.entryType === 'swim' || row.dataset.entryType === 'meet') {
